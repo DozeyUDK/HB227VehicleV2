@@ -2,8 +2,6 @@
 // HB2Vis — cosmetic mesh only. Not in the Core3D / sweep manifold.
 //=============================================================================
 class HB2Vis expands Actor;
-
-// Bulldog vertex meshes and skins from the U2Vehicles export. See ALPHA-CHECKLIST.md.
 #exec TEXTURE IMPORT NAME=HB227BulldogSkin FILE=Textures\Bulldogskin.pcx GROUP=Skins MIPS=ON FLAGS=0
 #exec TEXTURE IMPORT NAME=HB227BDHeadlights FILE=Textures\BDHeadlights.pcx GROUP=Skins MIPS=ON FLAGS=0
 #exec TEXTURE IMPORT NAME=HB227BDTailOff FILE=Textures\BDTailOff.pcx GROUP=Skins MIPS=ON FLAGS=0
@@ -27,6 +25,7 @@ class HB2Vis expands Actor;
 #exec MESHMAP NEW MESHMAP=HB227BulldogWheelR MESH=HB227BulldogWheelR
 #exec MESHMAP SCALE MESHMAP=HB227BulldogWheelR X=0.40 Y=0.40 Z=0.80
 #exec MESHMAP SETTEXTURE MESHMAP=HB227BulldogWheelR NUM=0 TEXTURE=HB227BulldogSkin
+
 
 var vector MeshLocalMin;
 var vector MeshLocalMax;
@@ -67,18 +66,9 @@ function ApplyMeshCar01()
 }
 
 function bool ApplyMeshBulldog()
-{
-	Mesh = Mesh'HB227BulldogBody';
-	DrawType = DT_Mesh;
-	bHidden = False;
-	AmbientGlow = 64;
-	ScaleGlow = 1.0;
-	MeshName = string(Mesh);
-	Skin = Texture'HB227BulldogSkin';
-	MultiSkins[0] = Skin;
-	return True;
-}
-
+{ Mesh=Mesh'HB227BulldogBody';Skin=Texture'HB227BulldogSkin';MultiSkins[0]=Skin;
+ DrawType=DT_Mesh;bHidden=False;AmbientGlow=64;ScaleGlow=1.0;MeshName=string(Mesh);
+ return True;}
 
 function MeasureRenderBox()
 {
@@ -136,21 +126,10 @@ function ApplyChassisVisual(vector HalfUU, string Profile)
 }
 
 function bool ApplyMeshBulldogWheel(bool bRight)
-{
-	if (bRight)
-		Mesh = Mesh'HB227BulldogWheelR';
-	else
-		Mesh = Mesh'HB227BulldogWheel';
-	DrawType = DT_Mesh;
-	bHidden = False;
-	AmbientGlow = 48;
-	ScaleGlow = 1.0;
-	MeshName = string(Mesh);
-	Skin = Texture'HB227BulldogSkin';
-	MultiSkins[0] = Skin;
-	return True;
-}
-
+{ if(bRight)Mesh=Mesh'HB227BulldogWheelR';else Mesh=Mesh'HB227BulldogWheel';
+ Skin=Texture'HB227BulldogSkin';MultiSkins[0]=Skin;
+ DrawType=DT_Mesh;bHidden=False;AmbientGlow=48;ScaleGlow=1.0;MeshName=string(Mesh);
+ return True;}
 
 // Uniform DrawScale only. Visual radius is fitted to the physical wheel
 // radius so the mesh sits on the contact, not a DrawScale3D squash.

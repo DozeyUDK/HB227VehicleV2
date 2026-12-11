@@ -1,14 +1,43 @@
 //=============================================================================
-// HB2WorldQuery — Engine Trace as the collision bridge (no PhysX, no extra DLL).
-// Honest limits: Extent is AABB vs world / vertical cylinder vs actors — not a rotating OBB
+// HB2WorldQuery ??? Engine Trace as the collision bridge (no PhysX, no extra DLL).
+// Honest limits: Extent is AABB vs world / vertical cylinder vs actors ??? not a rotating OBB
 // and not a sphere. Trace(..., Extent=(R,R,R)) is a box sweep, never a swept sphere.
 // 227k has no wheel-radius sphere cast. Wheel contacts therefore use a zero-extent
-// disc probe set (centre, ±0.55R/±0.80R along roll, ±0.30R along axle), pick one
+// disc probe set (centre, ??0.55R/??0.80R along roll, ??0.30R along axle), pick one
 // contact, and fall back to a small AABB seam catch with zero-extent surface verify.
 //=============================================================================
 class HB2WorldQuery expands Object;
+static final function Actor V15Trace(Actor Context,out vector HitLoc,out vector HitNorm,vector End,vector Start,bool bActors,vector Extent,int Flags,int Kind)
+{
+ local HB2Body Car;
+ local Actor Hit, MH;
+ local vector MP,MN;
+ local float T;
+ Car=HB2Body(Context);
+ if(Car!=None && Car.bV15Profile && Car.bV15Started && Car.Core!=None)
+ {
+  T=Car.Core.V15Clock();
+  Hit=Context.Trace(HitLoc,HitNorm,End,Start,bActors,Extent,True,0,Flags);
+  Car.V15TraceSec[Kind]+=Car.Core.V15Clock()-T;
+  Car.V15TraceCount[Kind]++;
+  if(Car.bV151Shadow && Car.V151Phase>0)Car.Core.V151Observe(Start,End,Extent,Flags,bActors,Kind,Car.V151Phase,Hit,HitLoc,HitNorm);
+  return Hit;
+ }
+ Hit=Context.Trace(HitLoc,HitNorm,End,Start,bActors,Extent,True,0,Flags);
+ if(Car!=None && Car.bKWI && Car.bKWICandidate && (Flags&0x02)!=0)
+ {
+  // TRACE_Blocking depends on SourceActor.IsBlockedBy; our custom body is PHYS_None.
+  // Independently query mover geometry and retain only actually blocking movers.
+  MH=Context.Trace(MP,MN,End,Start,False,Extent,True,0,0x02);
+  if(Mover(MH)!=None && MH.bCollideActors && MH.bBlockActors && (Hit==None || VSize(MP-Start)<VSize(HitLoc-Start)))
+  {Hit=MH;HitLoc=MP;HitNorm=MN;}
+ }
+ if(Car!=None && Car.bV151Shadow && Car.V151Phase>0 && Car.Core!=None)
+  Car.Core.V151Observe(Start,End,Extent,Flags,bActors,Kind,Car.V151Phase,Hit,HitLoc,HitNorm);
+ return Hit;
+}
 
-// UU per metre (Unreal convention ≈ 52.5). Documented conversion for Core3D SI units.
+// UU per metre (Unreal convention ??? 52.5). Documented conversion for Core3D SI units.
 static final function float UUToM(float UU)
 {
 	return UU / 52.5;
@@ -187,8 +216,8 @@ static final function bool GroundQuery(
 	DirUnit = Normal(DirUnit);
 	End = StartUU + DirUnit * MaxDistUU;
 	// Extent=0, bTraceBSP=True, BSPTraceFlags=0, TraceFlags=vehicle (no pawns).
-	Hit = Context.Trace(HitLocUU, HitNorm, End, StartUU, bTraceActors,
-		vect(0,0,0), True, 0, VehicleTraceFlags(bTraceActors));
+	Hit = V15Trace(Context,HitLocUU, HitNorm, End, StartUU, bTraceActors,
+		vect(0,0,0), VehicleTraceFlags(bTraceActors),0);
 	if (Hit == None)
 		return False;
 	HitActor = Hit;
@@ -215,8 +244,8 @@ static final function bool SweepExtent(
 	HitActor = None;
 	if (Context == None)
 		return False;
-	Hit = Context.Trace(HitLocUU, HitNorm, EndUU, StartUU, bTraceActors,
-		ExtentUU, True, 0, VehicleTraceFlags(bTraceActors));
+	Hit = V15Trace(Context,HitLocUU, HitNorm, EndUU, StartUU, bTraceActors,
+		ExtentUU, VehicleTraceFlags(bTraceActors),1);
 	if (Hit == None)
 		return False;
 	HitActor = Hit;
@@ -258,8 +287,8 @@ static final function bool ResolveSweepSurfacePoint(
 	SupportUU = AABBSupportRadius(ExtentUU, N);
 	Start = HitCenterUU + N * 3.0;
 	End = HitCenterUU - N * (SupportUU + 12.0);
-	SurfaceHit = Context.Trace(SurfacePointUU, SurfaceNorm, End, Start, bTraceActors,
-		vect(0,0,0), True, 0, VehicleTraceFlags(bTraceActors));
+	SurfaceHit = V15Trace(Context,SurfacePointUU, SurfaceNorm, End, Start, bTraceActors,
+		vect(0,0,0), VehicleTraceFlags(bTraceActors),2);
 	if (SurfaceHit == None || SurfaceHit != ExpectedHit)
 		return False;
 	SurfaceNorm = Normal(SurfaceNorm);
@@ -292,7 +321,7 @@ static final function bool VerifyBSPContactFootprint(
 		return False;
 	if (ExpectedHit != Context.Level)
 	{
-		bMesh=bVerifyMeshes && (ExpectedHit.IsA('StaticMeshActor') || ExpectedHit.bIsStaticMesh);
+		bMesh=ExpectedHit.IsA('TerrainInfo') || (bVerifyMeshes && (ExpectedHit.IsA('StaticMeshActor') || ExpectedHit.bIsStaticMesh));
 		if (!bMesh) return True;
 	}
 	if (VSize(PlaneNormal) < 0.5)
@@ -300,9 +329,9 @@ static final function bool VerifyBSPContactFootprint(
 	N = Normal(PlaneNormal);
 	Start = PointUU + N * 8.0;
 	End = PointUU - N * 8.0;
-	// BSP footprint verify: level/movers only — never pawns.
-	ActualHit = Context.Trace(ActualPoint, ActualNormal, End, Start, bMesh,
-		vect(0,0,0), True, 0, VehicleTraceFlags(bMesh));
+	// BSP footprint verify: level/movers only ??? never pawns.
+	ActualHit = V15Trace(Context,ActualPoint, ActualNormal, End, Start, bMesh,
+		vect(0,0,0), VehicleTraceFlags(bMesh),3);
 	if (ActualHit != ExpectedHit || VSize(ActualNormal) < 0.5)
 		return False;
 	if ((Normal(ActualNormal) Dot N) < 0.98)
@@ -313,3 +342,4 @@ static final function bool VerifyBSPContactFootprint(
 		return False;
 	return True;
 }
+

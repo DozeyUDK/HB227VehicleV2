@@ -1,0 +1,26 @@
+class HB2WreckEmbers extends XSpriteEmitter transient;
+defaultproperties
+{
+ bNoDelete=False
+ bStatic=False
+ bStasis=False
+ bForceStasis=False
+ bStasisEmitter=False
+ bNoUpdateOnInvis=False
+ bRespawnParticles=True
+ bSpawnInitParticles=False
+ MaxParticles=18
+ ParticlesPerSec=9
+ LifetimeRange=(Min=0.8,Max=1.7)
+ ParticleTextures(0)=FireTexture'UnrealShare.Effect1.FireEffect1o'
+ ParticleStyle=STY_Translucent
+ StartingScale=(Min=0.025,Max=0.065)
+ BoxLocation=(X=(Min=-22,Max=22),Y=(Min=-18,Max=18))
+ BoxVelocity=(X=(Min=-60,Max=60),Y=(Min=-50,Max=50),Z=(Min=90,Max=170))
+ ParticleAcceleration=(Z=(Min=-60,Max=-35))
+ FadeOutTime=0.7
+ bDistanceCulling=True
+ CullDistance=6000
+ bUnlit=True
+ RemoteRole=ROLE_None
+}

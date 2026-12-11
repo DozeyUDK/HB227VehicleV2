@@ -1,24 +1,50 @@
 //=============================================================================
-// HB2Body Ă˘â‚¬â€ť P0 native-solver test body. PHYS_None, no PhysX.
+// HB2Body ?????????????????? P0 native-solver test body. PHYS_None, no PhysX.
 // Patterns from Raycast backup: visual mesh follower, floor Trace, chase cam later.
 //=============================================================================
 class HB2Body expands Actor;
 
+
+
+var() int ArmorMaxHP;
+var int ArmorHP;
+var bool bArmorInitialized,bArmorDestroyed,bArmorSmokeDone;
+var HB2ArmorTarget ArmorTargets[3],ArmorProbe;
+var float ArmorHazardAccum,ArmorLastDamageTime,ArmorTestStart;
+var int ArmorTestPhase,ArmorTestHP;
+var Pawn ArmorLastInstigator;
+var vector ArmorLastHit;
+var name ArmorLastDamageType;
+var int ArmorLastDamage;
+
+// KWI1: measured rigid surface velocity, sampled once per engine frame.
+struct KWITrack
+{
+ var Mover Surface;
+ var vector Pos, PrevPos, X, Y, Z, PrevX, PrevY, PrevZ;
+ var float Dt, Stamp;
+};
+var array<KWITrack> KWITracks;
+var bool bKWI,bKWICandidate,bKWI3,bKWITime;
+var float KWIPlaneAge;
+var int KWI3PredictCount,KWI3GeomMoverCount,KWI3PredictTotal;
+var float KWIFrameTime, KWINextLog;
 var HBVehicleBridge3D Core;
 var HB2Vis Vis;
 var HB2Vis VisNose;
 var HB2Vis VisTail;
-var HB2Vis VisWheels[4];
+var HB2Vis VisWheels[6];
+var() int WheelCount;
 var() bool bVisualWheelsEnabled;
-var float WheelSpinRad[4];
+var float WheelSpinRad[6];
 // P2.7 independently integrated four wheel angular speeds (rad/s).
-var float WheelOmegaRadps[4];
-var float WheelDriveTorqueNm[4];
+var float WheelOmegaRadps[6];
+var float WheelDriveTorqueNm[6];
 var int ForwardGear;
 var float EngineRPM, LastDriveMaxWheelSlipMps;
 var int DriveDirection;
 var int LastEngagedDirection;
-var float GearShiftCooldownSec;
+var float GearShiftCooldownSec; var float V180DirectionBrake,V181SoundRPM;
 var float LastAntiRollFrontN, LastAntiRollRearN;
 var int AntiRollImpulseFailureCount;
 var string LastRecoverReason;
@@ -43,6 +69,37 @@ var bool bReady;
 var vector LastSafeLoc;
 var int ContactCount;
 var float LastMaxPenUU;
+var() bool bV111LocalBSPDepth,bV112BSPWheelObstacle,bV113WheelRecovery,bV114LandingDamping;
+var() bool bV121FiniteManifold,bV122Recovery,bV123WheelGeometry;
+var() bool bV125ActiveDrive,bV125TractionRecovery,bV125FrontGrip,bV125SteerEnvelope;
+var() bool bV13Diagnostic,bV131ConvexAudit,bV132MotionAudit;
+var() bool bV134Guard,bV135WheelAudit,bV136Recovery;
+var() bool bV137VisualTravel,bV137Steer;
+var() bool bV14Jounce,bV14Ackermann,bV14Relaxation;
+var() bool bV141MoverGuard,bV141WarmStart;
+var() bool bV143Steering,bV143Downhill;
+var() bool bV144LowLock,bV144FrontGrip;
+var float V143AppliedSteer,V143GradeAccel,V143RetarderTarget;
+var float V185Support;
+var int V141MoverChecks,V141MoverApplied,V141MoverUnknown,V141WarmMatches,V141WarmReused;
+var float V141MoverSec,V141MoverPeakSec;
+var float V14Slip[6];
+var int V137OvertravelSamples;
+var float V137PeakOvertravelUU,V137PeakBumpLoadN;
+var int V134Candidates,V134Applied,V134Unresolved,V135Samples,V135Clear,V135Overlap,V135Ambiguous,V135Unknown,V136Recovered;
+var int V135SweepClear,V135SweepOverlap,V135SweepUnknown,V135SweepUncertain,V135SweepCalls;
+var float V135PreviousLength[6],V135PreviousSteer;
+var int V132Samples,V132Clear,V132StartOverlap,V132MotionOverlap,V132Unknown,V132Uncertain,V132Calls;
+var int V132FallbackChecks,V132FallbackVerified;
+var int V131Samples,V131Clear,V131Boundary,V131Overlap,V131Unknown,V131Rejected,V131EndBound,V131NewOverlap;
+var int V13Samples,V13Unknown,V13Bound,V13Corner,V13CenterEnter,V13CenterSolid;
+var int V125DriveReleased,V125TractionRecovered,V125FrontPrioritized;
+var int V121Checks,V121Rejects,V121Reduced,V121Ambiguous,V122DeepContacts;
+var bool bV121LastVerified;
+var int V112WallContacts,V113Recovered,V114LandingEvents;
+var float V114LastReboundBefore,V114LastReboundAfter;
+var int V111DepthChecks,V111DepthRejects,V111DepthReduced;
+var float V111MaxDepthDelta;
 var Actor LastHitActor;
 var string LastHitKind; // BSP / StaticMesh / Actor / None
 var int TotalStepCount;
@@ -70,46 +127,46 @@ var float CoreLinearDamping;
 // P1: four independent massless suspension support points. Geometry remains
 // in Unreal units here and is converted exactly once at the native boundary.
 var() bool bSuspensionEnabled;
-var() vector SuspensionAttachmentUU[4];
-var() vector SuspensionAxisBody[4];
-var() float SuspensionRestUU[4];
-var() float SuspensionMinUU[4];
-var() float SuspensionMaxUU[4];
-var() float WheelRadiusUU[4];
-var() float SuspensionSpringNpm[4];
-var() float SuspensionDamperCompressionNspm[4];
-var() float SuspensionDamperReboundNspm[4];
-var() float SuspensionBumpStopNpm[4];
-var() float SuspensionMinNormalAlignment[4];
+var() vector SuspensionAttachmentUU[6];
+var() vector SuspensionAxisBody[6];
+var() float SuspensionRestUU[6];
+var() float SuspensionMinUU[6];
+var() float SuspensionMaxUU[6];
+var() float WheelRadiusUU[6];
+var() float SuspensionSpringNpm[6];
+var() float SuspensionDamperCompressionNspm[6];
+var() float SuspensionDamperReboundNspm[6];
+var() float SuspensionBumpStopNpm[6];
+var() float SuspensionMinNormalAlignment[6];
 var int WheelContactCount;
 var int SuspensionHitFailureCount;
 var int SuspensionThreeContactStepCount;
 var int SuspensionContactLossStepCount;
 // Bounded transition telemetry: exact step when real ground support vanishes.
 var int WheelContactTransitionLogCount;
-var float NextWheelContactTransitionLogTime[4];
-var vector LastWheelHitUU[4];
-var vector LastWheelNormal[4];
-var float LastWheelLengthUU[4];
-var Actor LastWheelHitActor[4];
-var float PrevWheelLengthUU[4];
-var vector PrevWheelNormal[4];
-var byte PrevWheelHadContact[4];
-var float LastWheelLengthDeltaUU[4];
-var float LastWheelCompressRateMps[4];
-var float LastWheelSpringN[4];
-var float LastWheelDamperN[4];
-var string LastWheelContactSource[4];
+var float NextWheelContactTransitionLogTime[6];
+var vector LastWheelHitUU[6];
+var vector LastWheelNormal[6];
+var float LastWheelLengthUU[6];
+var Actor LastWheelHitActor[6];
+var float PrevWheelLengthUU[6];
+var vector PrevWheelNormal[6];
+var byte PrevWheelHadContact[6];
+var float LastWheelLengthDeltaUU[6];
+var float LastWheelCompressRateMps[6];
+var float LastWheelSpringN[6];
+var float LastWheelDamperN[6];
+var string LastWheelContactSource[6];
 var int WheelGeomGlitchCount;
 var int WheelRealImpactCount;
 var float MaxWheelLengthJumpUU;
 var bool bLogWheelContact;
-var int LastWheelProbePick[4];
-var int LastWheelProbeCount[4];
-var float LastWheelProbeMinL[4];
-var float LastWheelProbeMaxL[4];
-var float LastWheelBumpN[4];
-var float LastWheelDlRateMps[4];
+var int LastWheelProbePick[6];
+var int LastWheelProbeCount[6];
+var float LastWheelProbeMinL[6];
+var float LastWheelProbeMaxL[6];
+var float LastWheelBumpN[6];
+var float LastWheelDlRateMps[6];
 var bool bLogRide;
 var bool bLogLandingTrace;
 var bool bRefineWheelSupport;
@@ -190,9 +247,53 @@ var() float EnginePeakTorqueNm, EngineIdleRPM, EngineRedlineRPM;
 var() float FinalDriveRatio, GearRatio1, GearRatio2, GearRatio3, GearRatio4, ReverseGearRatio;
 var() float TransmissionEfficiency, WheelInertiaKgM2;
 var() float MaxRoadSpeedMps;
-var int LastEngineSoundPitch;
+var() bool bRetarderEnabled;
+var() float RetarderGain, RetarderMaxDecelMps2, RetarderDeadbandMps;
+var float LastRetarderAccel, LastRetarderImpulseNs, RetarderForwardSpeed;
+var() bool bV10Profile,bV101BSPGuard;
+var int V101GuardHits;
+var float PerfSusp,PerfContacts,PerfTires,PerfNative,PerfSync,PerfTotal,PerfPeak,PerfNext;
+var int PerfSteps,PerfFrames;
+var() bool bV15Profile,bV151Shadow;
+var int V151Phase;
+var() int V152WheelMode;
+var() bool bV153WheelShadow,bV154Active;var() int V154Mask;var int V155ArchMode;
+var bool bV158Recorder,bV158Sample,bV158Manual;
+var int V158Head,V158Size,V158Post,V158Events,V158Cooldown,V158Stall,V158Slot,V158Seq;
+var int V158RowCount[60],V158WheelCount[60],V158GuardBefore,V158HullBefore,V158CCDBefore,V158RightBefore;
+var float V158RawLength[6];
+var transient array<vector> V158Data;
+var transient array<string> V158VolumeLines,V159ImpulseLines,V159LegacyLines;var int V159ImpulseCount[60],V159LegacyCount[60];
+var int V158VolumeCount[60];
+var vector V158ActiveResult,V158HullResult,V158CCDResult;
+var string V158Frame[60],V158StateLines[360],V158WheelLines[360],V158Rows[960];
+
+var int V157Mask,V157StillSteps,V157RunSteps,V157Cooldown,V157Attempts,V157Success,V157Abort,V157PitchEvents;
+var bool bV157Righting;
+var float V157StartZ,V157PeakNose;
+var vector V157FlipAxis;
+var transient array<vector> V154Specs,V154Lengths,V154SupportNormals;
+var int V154Bad,V154HullApplied,V154CCDApplied;
+var float V154PeakUU;
+var int V153Samples,V153Bad,V153Touched,V153Unknown,V153Tested,V153MeshCandidates,V153TerrainCandidates;
+var float V153PeakUU;
+var vector V153Counts;
+var int V153MoverContacts;
+var int V152Compared,V152Mismatch,V152ActorMismatch,V152PointMismatch,V152NormalMismatch,V152Fallback;
+var transient array<Actor> V152BatchHit;
+var transient array<vector> V152BatchP,V152BatchN;
+var bool bV15Started;
+var int V15TraceCount[5],V15NextReport;
+var float V15TraceSec[5],V15PostSec;
+var int LastEngineSoundPitch;var bool bV182Unavailable,bV183Unavailable;var float V183RPM;var Sound V183Loop;
+var bool bManualOccupancy;
+var() bool bStandaloneVehicle;
+var() vector DriverSeatOffsetUU;
+var() bool bKeepWreck; var bool bWreckSettled,bWreckVisual; var float WreckAge,WreckStillTime,WreckVisualStart; var HB2WreckFire WreckFire[3]; var HB2WreckSmoke WreckSmoke[3]; var HB2WreckEmbers WreckEmbers[3];
+var byte MountEngineState;
+var float MountEngineUntil;
 var() float WheelSlipStiffnessNspm, WheelBearingDampingNms, WheelBrakeTorqueNm;
-// ScriptedPawn contacts feed Core3D and share their hit with crush damage.
+// Heavy Pawn contacts feed Core3D; soft contacts and tread damage stay in the pawn layer.
 // Keep pawns out of world and suspension Trace masks.
 var() bool bPawnCrushEnabled;
 var() float CrushEnterMps;
@@ -202,7 +303,13 @@ var() float CrushDamageMaxMult;
 var() float CrushCooldownSec;
 var() float CrushSearchPaddingUU;
 var HB2Driver CrushDriver;
-var ScriptedPawn PawnContact;
+var HB2ExternalSeat ExternalSeat;
+var Pawn PawnContact;
+var HB2PawnCollisionManager PawnCollisionManager;
+var() bool bPawnBlockingEnabled,bPawnSolverContactsEnabled,bWheelPawnContactEnabled,bUnderbodyCrushEnabled;
+var() float PawnSolverMinMass,WheelCrushDPS,UnderbodyCrushDPS,UnderbodyDepthUU;
+var() bool bCarcassCrushEnabled;
+var() float CarcassCrushMinMps,CarcassCrushInstantMps,CarcassCrushDPS;
 var vector PawnContactNormal, PawnContactCenterUU, PawnContactPointUU;
 var float PawnContactTime, PawnContactDepthUU, PawnContactClosingMps;
 var Actor CrushCooldownPawn[8];
@@ -239,16 +346,16 @@ var() float MaxSteerRad;
 var() float TireLateralSlipCoeff;
 var() float MaxCorneringAccelMps2, HighSpeedCorneringAccelMps2;
 var() float TireContactRiseTime;
-var float TireContactBlend[4];
-var float LastTireN[4];
-var float LastTireVLong[4];
-var float LastTireVLat[4];
-var float LastTireSlipAngleRad[4];
-var float LastTireFx[4];
-var float LastTireFy[4];
-var float LastTireCapN[4];
-var float LastTireMuUtil[4];
-var string LastTireSource[4];
+var float TireContactBlend[6];
+var float LastTireN[6];
+var float LastTireVLong[6];
+var float LastTireVLat[6];
+var float LastTireSlipAngleRad[6];
+var float LastTireFx[6];
+var float LastTireFy[6];
+var float LastTireCapN[6];
+var float LastTireMuUtil[6];
+var string LastTireSource[6];
 var int LastTireActiveCount;
 var int LastTireImpulseFail;
 var float LastTireMaxMuUtil;
@@ -259,13 +366,13 @@ var float LastFrontTireYawNm, LastRearTireYawNm;
 var float LastBodyLateralSpeedMps;
 var float LastRollRateRadps;
 var float LastYawRateRadps;
-var float PrevTireForceMagN[4];
-var float MaxTireForceDeltaN[4];
-var byte PrevTireForceActive[4];
-var float MaxTireRecontactForceN[4];
+var float PrevTireForceMagN[6];
+var float MaxTireForceDeltaN[6];
+var byte PrevTireForceActive[6];
+var float MaxTireRecontactForceN[6];
 
-// P1.3 chassis-contact telemetry. Estimates J from measured ĂŽâ€ťv; with
-// suspension enabled that ĂŽâ€ťv also includes spring/damper forces.
+// P1.3 chassis-contact telemetry. Estimates J from measured ???????????v; with
+// suspension enabled that ???????????v also includes spring/damper forces.
 var vector LastSurfacePointUU;
 var vector LastApplyPointUU;
 var vector LastContactNormal;
@@ -290,7 +397,53 @@ var int LastSimSubIndex;
 var float LastStepDt;
 var string P13CTag;
 
-function ApplyWheelSet(
+var int NetSnapshotSeq,NetInputAck,NetLastRendered;
+var float NetSnapshotTime,NetNextSnapshot;
+var vector NetPosition,NetVelocity;
+var float NetAngX,NetAngY,NetAngZ,NetQuatX,NetQuatY,NetQuatZ;
+var float NetQuatW,NetSteerRad;
+var rotator NetOrientation;
+var float NetWheelLength[6],NetWheelSpin[6];
+var bool bNetVisualReady;
+struct HBNetFrame
+{
+ var int Seq,Ack;
+ var float Stamp,QW,Steer;
+ var vector Pos,Vel,Q;
+ var float Length[6],Spin[6];
+};
+var HBNetFrame NetFrames[8];
+var int NetFrameCount,NetFrameHead;
+var float NetPlayback,NetLastArrival;
+var bool bNetOwnerPrediction;
+var float NetLocalGas,NetLocalBrake,NetLocalSteer;
+var int NetLocalSeq;
+var vector NetCorrection;
+var bool bNetRenderInitialized;
+
+
+
+var float NetRenderedSteer;
+replication
+{
+ reliable if(Role==ROLE_Authority) ChassisHalfUU,ChassisProfile,WheelCount,ArmorHP,bArmorDestroyed,V155ArchMode;
+ unreliable if(Role==ROLE_Authority) NetPosition,NetVelocity,NetOrientation,NetAngX,NetAngY,NetAngZ,NetQuatW,NetQuatX,NetQuatY,NetQuatZ,NetSteerRad,NetWheelLength,NetWheelSpin,NetInputAck,NetSnapshotTime,NetSnapshotSeq,LastGas,LastSteer,LastBrake,EngineRPM,ForwardGear;
+}
+
+
+
+/* Only the firing vehicle and its own collision proxies are ignored. */
+simulated function bool OwnShotActor(Actor Other)
+{
+ if(Other==None)return False;
+ if(Other==Self || Other.Owner==Self || Other==CrushDriver)return True;
+ if(ExternalSeat!=None && Other==ExternalSeat.Driver)return True;
+ if(HB2ArmorTarget(Other)!=None && HB2ArmorTarget(Other).Vehicle==Self)return True;
+ return False;
+}
+simulated function bool UsesSplitBulldog(){return False;}
+simulated function float WheelHalfWidthUU(int I){if(UsesSplitBulldog())return 47.6568;return 0.4*WheelRadiusUU[I];}
+simulated function ApplyWheelSet(
 	vector FL, vector FR, vector RL, vector RR,
 	float RestUU, float MinUU, float MaxUU, float RadiusUU,
 	float SpringNpm, float DampC, float DampR, float BumpNpm)
@@ -300,7 +453,7 @@ function ApplyWheelSet(
 	SuspensionAttachmentUU[1] = FR;
 	SuspensionAttachmentUU[2] = RL;
 	SuspensionAttachmentUU[3] = RR;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		SuspensionAxisBody[i] = vect(0,0,-1);
 		SuspensionRestUU[i] = RestUU;
@@ -315,10 +468,11 @@ function ApplyWheelSet(
 	}
 }
 
-function ApplyLegacyCubeProfile()
+simulated function ApplyLegacyCubeProfile()
 {
 	local vector FL, FR, RL, RR;
-	ChassisProfile = "legacy_cube";
+	WheelCount=4;
+ ChassisProfile = "legacy_cube";
 	MassKg = 200;
 	ChassisHalfUU.X = 24.0;
 	ChassisHalfUU.Y = 24.0;
@@ -336,10 +490,11 @@ function ApplyLegacyCubeProfile()
 	SetCollisionSize(24, 24);
 }
 
-function ApplyP15VehicleProfile()
+simulated function ApplyP15VehicleProfile()
 {
 	local vector FL, FR, RL, RR;
-	ChassisProfile = "p15_vehicle";
+	WheelCount=4;
+ ChassisProfile = "p15_vehicle";
 	MassKg = 2000;
 	ChassisHalfUU.X = 118.0;
 	ChassisHalfUU.Y = 52.5;
@@ -360,10 +515,25 @@ function ApplyP15VehicleProfile()
 	SetCollisionSize(118, 31.5);
 }
 
+simulated function ApplySixWheelProfile()
+{ local vector FL,FR,RL,RR;
+ ApplyP15VehicleProfile();
+ WheelCount=6;
+ MassKg=3000;
+ ChassisHalfUU.X=ChassisHalfUU.X*1.5;
+ HalfExtentUU=ChassisHalfUU.X;
+ FL=SuspensionAttachmentUU[0];FR=SuspensionAttachmentUU[1];
+ RL=SuspensionAttachmentUU[2];RR=SuspensionAttachmentUU[3];
+ FL.X*=1.5;FR.X*=1.5;RL.X*=1.5;RR.X*=1.5;
+ ApplyWheelSet(FL,FR,RL,RR,36.1,15.1,46.1,32.839,30000,7000,9000,300000);
+ SuspensionAttachmentUU[4]=(FL+RL)*0.5;
+ SuspensionAttachmentUU[5]=(FR+RR)*0.5;
+ SetCollisionSize(ChassisHalfUU.X,ChassisHalfUU.Z);}
 function ApplyChassisProfileFromGame()
 {
 	local HB2TestGame G;
 	G = HB2TestGame(Level.Game);
+ if(G!=None && G.bSixWheel) { ApplySixWheelProfile(); ControlProfile="p2_tires"; return; }
 	if (G != None && (G.bP2 || G.bP21 || G.bP22 || G.bP23 || G.bP24 || G.bP25a))
 	{
 		ApplyP15VehicleProfile();
@@ -423,7 +593,7 @@ function float ChassisSpawnHeightUU()
 	local float Leq;
 	Leq = SuspensionRestUU[0]
 		- class'HB2WorldQuery'.static.MToUU(
-			MassKg * 9.81 / (4.0 * SuspensionSpringNpm[0]));
+			MassKg * 9.81 / (float(WheelCount) * SuspensionSpringNpm[0]));
 	return -SuspensionAttachmentUU[0].Z + Leq + WheelRadiusUU[0];
 }
 
@@ -522,7 +692,7 @@ function DrawChassisDebug(Canvas C)
 
 	ColSus = DebugColor(80, 255, 80);
 	ColHit = DebugColor(255, 255, 0);
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		Attach = Location
 			+ X * SuspensionAttachmentUU[i].X
@@ -547,13 +717,29 @@ function DrawChassisDebug(Canvas C)
 	}
 }
 
-function float WheelLengthUUAt(int i)
+simulated function float WheelLengthUUAt(int i)
 {
 	if (LastWheelLengthUU[i] > 0.5)
 		return LastWheelLengthUU[i];
 	return SuspensionRestUU[i];
 }
 
+simulated function float V155HardMinUU(int I)
+{ return SuspensionMinUU[I]; }
+simulated function float V155SoftMinUU(int I)
+{ return SuspensionMinUU[I]; }
+simulated function float VisualWheelLengthUUAt(int I)
+{
+ local float L;
+ L=WheelLengthUUAt(I);
+ if(!bV137VisualTravel || ChassisProfile!="p15_vehicle")return L;
+ // A zero length is valid during full jounce, not a missing sample.
+ if(PrevWheelHadContact[I]!=0 || (Role!=ROLE_Authority && NetFrameCount>0))
+  L=LastWheelLengthUU[I];
+ if(V155ArchMode>0)
+  return FClamp(L,V155HardMinUU(I),SuspensionMaxUU[I]);
+ return FClamp(L,SuspensionMinUU[I],SuspensionMaxUU[I]);
+}
 function ResolveVisualWheelsEnabled()
 {
 	local HB2TestGame G;
@@ -575,10 +761,10 @@ function ResolveVisualWheelsEnabled()
 	}
 }
 
-function DestroyVisualWheels()
+simulated function DestroyVisualWheels()
 {
 	local int i;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		if (VisWheels[i] != None)
 		{
@@ -589,7 +775,7 @@ function DestroyVisualWheels()
 	}
 }
 
-function SpawnVisualWheels()
+simulated function SpawnVisualWheels()
 {
 	local int i;
 	local bool bRight;
@@ -597,9 +783,9 @@ function SpawnVisualWheels()
 	DestroyVisualWheels();
 	if (!bVisualWheelsEnabled || ChassisProfile != "p15_vehicle")
 		return;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
-		bRight = (i == 1 || i == 3);
+		bRight = ((i%2)==1);
 		VisWheels[i] = Spawn(class'HB2Vis',,, Location, Rotation);
 		if (VisWheels[i] == None)
 		{
@@ -636,10 +822,30 @@ function bool ModernTorqueDriveActive()
     return bTorque4WDEnabled && ModernVehicleProfileActive();
 }
 
+function float V180ForwardRatio(int Gear)
+{
+ local float R;
+ switch(Gear)
+ {
+  case 1:R=11.4;break;
+  case 2:R=8.7;break;
+  case 3:R=6.65;break;
+  case 4:R=5.1;break;
+  case 5:R=3.95;break;
+  default:R=3.05;break;
+ }
+ // Six-wheel carrier reaches top gear within its lower road limit.
+ if(WheelCount==6)R*=1.142857;
+ return R;
+}
 function float CurrentTransmissionRatio()
 {
-    if (LastGas < -0.05)
-        return ReverseGearRatio;
+    if(V171Enabled())
+    {
+        if(LastEngagedDirection<0)return ReverseGearRatio*1.65;
+        return V180ForwardRatio(ForwardGear);
+    }
+    if (LastGas < -0.05)return ReverseGearRatio;
     if (ForwardGear <= 1)
         return GearRatio1;
     if (ForwardGear == 2)
@@ -664,15 +870,45 @@ function float DieselTorqueAtRPM(float RPM)
         (EngineRedlineRPM - RPM) / FMax(1.0, EngineRedlineRPM - 2850.0), 0.0, 1.0);
 }
 
+/* Hellbender-style acoustic shaft: derive revs from solved driven wheels
+ * and the selected transmission ratio. Independent of throttle and
+ * torque-model clutch RPM. UE1 sample pitch needs its own calibration. */
+function float V181AudioShaftRPM()
+{
+ local int I;
+ local float MeanOmega,Ratio,Sign;
+ Sign=1;if(LastEngagedDirection<0)Sign=-1;
+ Ratio=CurrentTransmissionRatio();
+ for(I=0;I<WheelCount;I++)
+  MeanOmega+=WheelOmegaRadps[I]*Sign;
+ return FClamp(MeanOmega*9.5492966*Ratio*FinalDriveRatio/FMax(1,WheelCount),0,EngineRedlineRPM);
+}
+function bool V182AudioEnabled()
+{ return False; }
+function V182StopMixer()
+{ /* Optional game audio omitted from public physics source. */ }
+function bool V183Enabled()
+{ return False; }
+function bool V183Mix(float DT)
+{ return False; }
+function V182MixAudio(float DT)
+{ /* Optional game audio omitted from public physics source. */ }
 function UpdateEngineAudio()
 {
     local int PitchNow;
-    if (!ModernVehicleProfileActive())
+    if (!ModernVehicleProfileActive() || V183Enabled())
         return;
     // Engine1 ambient loop: 64 idle, 82 near governed redline. The
     // current gearbox ratio controls EngineRPM so upshifts lower pitch.
     PitchNow = int(FClamp(64.0 + 18.0 * (EngineRPM - EngineIdleRPM)
         / FMax(1.0, EngineRedlineRPM - EngineIdleRPM), 64.0, 82.0));
+    if(V171Enabled())
+    {
+        V181SoundRPM=V181AudioShaftRPM();
+        // 48 at rest, roughly 112 at a 2450 RPM upshift.
+        // Match the existing Armadillo sample, not the UT2004 PRV sample.
+        PitchNow=int(FClamp(48+0.026*V181SoundRPM,48,128));
+    }
     if (PitchNow != LastEngineSoundPitch)
     {
         SoundPitch = PitchNow;
@@ -680,17 +916,30 @@ function UpdateEngineAudio()
     }
 }
 
-function UpdateTorque4WD(float DT)
+function float DriveContactSpeed(int I, vector Forward, float FallbackSpeed)
+{
+    local vector N,Dir,P,V;
+    local float Steer;
+    if(!WheelTireActive(I)) return FallbackSpeed;
+    N=Normal(LastWheelNormal[I]);
+    if(I<2){Steer=EffectiveSteerRad();if(bV143Steering)Steer=V14WheelSteer(I,Steer);}
+    Dir=SteerLongDir(Forward,N,Steer);
+    if(VSize(Dir)<0.05) return FallbackSpeed;
+    P=class'HB2WorldQuery'.static.UUToMVec(LastWheelHitUU[I]);
+    V=PointVelocityMps(P)-ContactSurfaceVelocityMps(LastWheelHitActor[I],LastWheelHitUU[I]);
+    return V Dot Dir;
+}
+function UpdateTorque4WD(float DT,optional bool bUnified)
 {
     local int i, RequestedDirection;
-    local float MeanOmega, Ratio, Demand, TotalTorqueNm, ShaftRPM;
-    local float V, DragNm, BrakeNm, StepDelta, ForwardSpeed;
-    local float TargetRPM, Response, MaxDrivenOmega, Inertia;
+    local float MeanOmega, Ratio, Demand, TotalTorqueNm, ShaftRPM, SignedRoad, LegacyScale, NewScale;
+    local float V, DragNm, BrakeNm, StepDelta, ForwardSpeed, OldRatio, RoadLimit, LaunchRPM, RoadRPM, ShiftFactor; local int OldGear;
+    local float TargetRPM, Response, Inertia, WeightSum, RadiusM, RoadOmega, Omega, Slip, Load, Budget, Granted; local float Weight[6], TorqueCap[6], RoadW[6]; local int DrivenCount, Pass;
     local vector Vel, Fwd, Right, Up;
 
     if (DT <= 0 || !ModernTorqueDriveActive())
         return;
-    if (ForwardGear < 1 || ForwardGear > 4)
+    if (ForwardGear < 1 || (!bUnified && ForwardGear > 4) || (bUnified && ForwardGear > 6))
         ForwardGear = 1;
 
     // Distinguish true neutral from the forward and reverse transmissions.
@@ -702,6 +951,28 @@ function UpdateTorque4WD(float DT)
     else if (LastGas < -0.05)
         RequestedDirection = -1;
 
+    // Opposite pedal is a service brake until longitudinal speed is near zero.
+    // Keep the selected gear while braking, including during zero throttle.
+    V180DirectionBrake=0;
+    if(bUnified)
+    {
+
+        if(Core!=None)
+        {
+            GetAxes(Rotation,Fwd,Right,Up);
+            Vel.X=Core.OutVelX_mps;Vel.Y=Core.OutVelY_mps;Vel.Z=Core.OutVelZ_mps;
+            ForwardSpeed=Vel Dot Fwd;
+        }
+        if(RequestedDirection*ForwardSpeed < -0.30)
+        {
+            V180DirectionBrake=Abs(LastGas);
+            if(LastEngagedDirection==0)
+            {
+                if(ForwardSpeed>0)LastEngagedDirection=1;else LastEngagedDirection=-1;
+            }
+            RequestedDirection=0;
+        }
+    }
     if (GearShiftCooldownSec > 0)
         GearShiftCooldownSec = FMax(0.0, GearShiftCooldownSec - DT);
     if (RequestedDirection != 0 && LastEngagedDirection != RequestedDirection)
@@ -715,6 +986,7 @@ function UpdateTorque4WD(float DT)
         LastEngagedDirection = RequestedDirection;
 
     Demand = FClamp(Abs(LastGas), 0.0, 1.0);
+    if(bUnified && (RequestedDirection==0 || LastBrake>0.05))Demand=0;
     // Shift thresholds follow the actual road speed, not an unloaded
     // wheel's overspeed (which previously jumped straight to 4th at 3km/h).
     ForwardSpeed = 0;
@@ -730,25 +1002,63 @@ function UpdateTorque4WD(float DT)
     MeanOmega = 0;
     if (RequestedDirection != 0)
     {
-        for (i = 0; i < 4; ++i)
-            MeanOmega += FMax(0.0, WheelOmegaRadps[i] * RequestedDirection) * 0.25;
+        for (i = 0; i < WheelCount; ++i)
+        {
+            if (!WheelTireActive(i)) continue;
+            RadiusM=FMax(0.01,class'HB2WorldQuery'.static.UUToM(WheelRadiusUU[i]));
+            RoadOmega=FMax(0.0,DriveContactSpeed(i,Fwd,ForwardSpeed)*RequestedDirection)/RadiusM;
+            Omega=FMax(0.0,WheelOmegaRadps[i]*RequestedDirection);
+            MeanOmega+=FMin(Omega,RoadOmega+1.5/RadiusM);
+            DrivenCount++;
+        }
+        if(DrivenCount>0) MeanOmega/=float(DrivenCount);
+        else MeanOmega=FMax(0.0,ForwardSpeed*RequestedDirection)/FMax(0.01,class'HB2WorldQuery'.static.UUToM(WheelRadiusUU[0]));
     }
     ShaftRPM = MeanOmega * 9.5492966 * Ratio * FinalDriveRatio;
+    OldGear=ForwardGear; OldRatio=Ratio;
+    if(bUnified)
+    {
+        // Six forward gears, road speed and shaft RPM hysteresis.
+        if((RequestedDirection>0 || (RequestedDirection==0 && LastEngagedDirection>=0)) && GearShiftCooldownSec<=0)
+        {
+            RoadRPM=FMax(0,ForwardSpeed)*9.5492966*Ratio*FinalDriveRatio/FMax(0.01,class'HB2WorldQuery'.static.UUToM(WheelRadiusUU[0]));
+            if(ForwardGear<6 && V180DirectionBrake<=0 && RoadRPM>2300+150*Demand)
+                ForwardGear++;
+            else if(ForwardGear>1 && RoadRPM<1450+200*Demand)
+                ForwardGear--;
+            if(ForwardGear!=OldGear)
+            {
+                Ratio=CurrentTransmissionRatio();
+                if(Abs(ForwardSpeed)<0.3 && Demand<=0.05)EngineRPM=EngineIdleRPM;
+                else EngineRPM=FClamp(EngineRPM*Ratio/FMax(0.01,OldRatio),EngineIdleRPM,EngineRedlineRPM);
+                GearShiftCooldownSec=0.36;
+
+                Log("V180_SHIFT body="$Self$" from="$OldGear$" to="$ForwardGear$" rpm="$EngineRPM$" kmh="$ForwardSpeed*3.6);
+            }
+        }
+        // Clutch slip only near standstill; at road speed engine follows shaft.
+        RoadRPM=Abs(ForwardSpeed)*9.5492966*Ratio*FinalDriveRatio/FMax(0.01,class'HB2WorldQuery'.static.UUToM(WheelRadiusUU[0]));
+        LaunchRPM=EngineIdleRPM+1250*Demand*FClamp((3.0-Abs(ForwardSpeed))/3.0,0,1);
+        TargetRPM=FMax(LaunchRPM,RoadRPM);
+        if(Abs(ForwardSpeed)<0.3 && RequestedDirection==0)TargetRPM=EngineIdleRPM;
+    }
+    else
+    {
 
     // Only forward gears shift. Reverse is a dedicated fixed ratio;
     // shifting is inhibited during the direction-change clutch interval.
-    if (RequestedDirection == 1 && GearShiftCooldownSec <= 0.0)
+    if (RequestedDirection == 1 && Demand>0.70 && ForwardGear>1 && ForwardSpeed<3.8) { ForwardGear=1; GearShiftCooldownSec=0.25; Ratio=CurrentTransmissionRatio(); ShaftRPM=MeanOmega*9.5492966*Ratio*FinalDriveRatio; } else if (RequestedDirection == 1 && GearShiftCooldownSec <= 0.0)
     {
-        if ((ForwardGear == 1 && ForwardSpeed > 5.3)
-            || (ForwardGear == 2 && ForwardSpeed > 7.9)
-            || (ForwardGear == 3 && ForwardSpeed > 10.4))
+        if ((ForwardGear == 1 && ForwardSpeed > 5.3 + 0.5*Demand)
+            || (ForwardGear == 2 && ForwardSpeed > 7.9 + 0.4*Demand)
+            || (ForwardGear == 3 && ForwardSpeed > 10.4 + 0.3*Demand))
         {
             ForwardGear++;
             GearShiftCooldownSec = 0.45;
         }
-        else if ((ForwardGear == 4 && ForwardSpeed < 8.9)
-            || (ForwardGear == 3 && ForwardSpeed < 6.4)
-            || (ForwardGear == 2 && ForwardSpeed < 3.8))
+        else if ((ForwardGear == 4 && ForwardSpeed < 8.9 + 0.6*Demand)
+            || (ForwardGear == 3 && ForwardSpeed < 6.4 + 0.7*Demand)
+            || (ForwardGear == 2 && ForwardSpeed < 3.8 + 0.8*Demand))
         {
             ForwardGear--;
             GearShiftCooldownSec = 0.45;
@@ -763,12 +1073,22 @@ function UpdateTorque4WD(float DT)
     if (RequestedDirection != 0)
         TargetRPM = FMax(EngineIdleRPM + 1250.0 * Demand,
             FMin(EngineRedlineRPM, ShaftRPM));
+    }
     TargetRPM = FClamp(TargetRPM, EngineIdleRPM, EngineRedlineRPM);
     Response = FClamp(DT * 3.5, 0.0, 1.0);
     EngineRPM += (TargetRPM - EngineRPM) * Response;
     EngineRPM = FClamp(EngineRPM, EngineIdleRPM, EngineRedlineRPM);
 
-    if (RequestedDirection == 1 && Core != None)
+    if(bUnified)
+    {
+        RoadLimit=V179RoadLimit();
+        if(RequestedDirection<0)RoadLimit=2.5;
+        Demand*=FClamp((RoadLimit-ForwardSpeed*RequestedDirection)/0.75,0,1);
+        // Brief clutch opening on shift; direction change also uses cooldown.
+        ShiftFactor=FClamp((0.42-GearShiftCooldownSec)/0.22,0.25,1);
+        Demand*=ShiftFactor;
+    }
+    else if (RequestedDirection == 1 && Core != None)
         Demand *= FClamp((MaxRoadSpeedMps - ForwardSpeed) / 0.75, 0.0, 1.0);
 
     // No throttle means precisely zero delivered axle torque. Free-spinning
@@ -782,15 +1102,69 @@ function UpdateTorque4WD(float DT)
     // Stop adding engine torque to unloaded tyres at shaft redline.
     // Contact and braking can still change their speed independently.
     Inertia = FMax(1.0, WheelInertiaKgM2);
-    MaxDrivenOmega = EngineRedlineRPM / FMax(0.01, 9.5492966 * Ratio * FinalDriveRatio);
-    for (i = 0; i < 4; ++i)
+
+    // Allocate one conserved axle torque budget across supported wheels.
+    Budget=Abs(TotalTorqueNm);
+    // Unified contacts deliver real tire impulses; do not retain the old
+    // inflated axle budget that compensated for legacy impulse limiting.
+    // Cap requested tractive force by the existing vehicle drive profile.
+    if(bUnified)
+        Budget=FMin(Budget,MassKg*DesiredDriveAccelMps2()*Demand*class'HB2WorldQuery'.static.UUToM(WheelRadiusUU[0]));
+    for(i=0;i < WheelCount;i++)
     {
-        WheelDriveTorqueNm[i] = TotalTorqueNm * 0.25;
-        if (RequestedDirection != 0 && !WheelTireActive(i))
-            WheelDriveTorqueNm[i] = RequestedDirection * FMin(Abs(WheelDriveTorqueNm[i]),
-                FMax(0.0, MaxDrivenOmega - WheelOmegaRadps[i] * RequestedDirection)
-                * Inertia / DT);
+        WheelDriveTorqueNm[i]=0;
+        RadiusM=FMax(0.01,class'HB2WorldQuery'.static.UUToM(WheelRadiusUU[i]));
+        RoadOmega=FMax(0.0,DriveContactSpeed(i,Fwd,ForwardSpeed)*RequestedDirection)/RadiusM;
+        Omega=FMax(0.0,WheelOmegaRadps[i]*RequestedDirection);
+        RoadW[i]=RoadOmega; Slip=FMax(0.0,(Omega-RoadOmega)*RadiusM);
+        SignedRoad=DriveContactSpeed(i,Fwd,ForwardSpeed)*RequestedDirection;
+        if(WheelTireActive(i))
+        {
+            Load=WheelLoadAt(i)*FMax(0.15,TireContactBlend[i]);
+            Weight[i]=Load*FClamp(1.0-Slip/6.0,0.05,1.0);
+            LegacyScale=FClamp(1.0-(Slip-0.8)/3.2,0.0,1.0);
+            NewScale=LegacyScale;
+            if(bV125TractionRecovery && SignedRoad<0 && SignedRoad>-1.0 && Demand>0.5)
+            {
+                NewScale=Core.NativeV125TractionScale(Slip,SignedRoad,Demand);
+                if(NewScale>LegacyScale+0.001)V125TractionRecovered++;
+            }
+            TorqueCap[i]=TireMu*Load*RadiusM*NewScale;
+        }
+        else
+        {
+            Weight[i]=0;
+            TorqueCap[i]=0;
+        }
+    }
+    for(Pass=0;Pass < WheelCount;Pass++)
+    {
+        WeightSum=0;
+        for(i=0;i < WheelCount;i++) if(TorqueCap[i]>WheelDriveTorqueNm[i]+0.01) WeightSum+=Weight[i];
+        if(WeightSum<=0.01 || Budget<=0.01) break;
+        Granted=0;
+        for(i=0;i < WheelCount;i++)
+        {
+            if(TorqueCap[i]<=WheelDriveTorqueNm[i]+0.01) continue;
+            Load=FMin(TorqueCap[i]-WheelDriveTorqueNm[i],Budget*Weight[i]/WeightSum);
+            WheelDriveTorqueNm[i]+=Load;
+            Granted+=Load;
+        }
+        Budget=FMax(0.0,Budget-Granted);
+    }
+    for (i = 0; i < WheelCount; ++i)
+    {
+        WheelDriveTorqueNm[i] *= RequestedDirection;
+        if(bUnified)continue;
         WheelOmegaRadps[i] += WheelDriveTorqueNm[i] * DT / Inertia;
+        if(RequestedDirection!=0 && WheelTireActive(i))
+        {
+            // Dissipative traction brake; never reverse or accelerate a tyre.
+            RadiusM=FMax(0.01,class'HB2WorldQuery'.static.UUToM(WheelRadiusUU[i]));
+            Slip=WheelOmegaRadps[i]*RequestedDirection-RoadW[i]-1.5/RadiusM;
+            if(Slip>0)
+                WheelOmegaRadps[i]-=RequestedDirection*FMin(Slip,WheelBrakeTorqueNm*0.65*DT/Inertia);
+        }
         V = WheelOmegaRadps[i];
         DragNm = FMin(Abs(V) * WheelBearingDampingNms,
             Abs(V) * WheelInertiaKgM2 / DT);
@@ -855,6 +1229,7 @@ function ApplyAntiRollBars(float DT)
         return;
     ApplyAntiRollBar(0, 1, FrontAntiRollNpm, DT);
     ApplyAntiRollBar(2, 3, RearAntiRollNpm, DT);
+ if(WheelCount==6) ApplyAntiRollBar(4,5,RearAntiRollNpm*0.7,DT);
 }
 
 function AdvanceWheelSpin(float DT)
@@ -865,7 +1240,7 @@ function AdvanceWheelSpin(float DT)
 	if (DT <= 0 || Core == None)
 		return;
 	GetAxes(Rotation, Fwd, Right, Up);
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		RadiusM = class'HB2WorldQuery'.static.UUToM(WheelRadiusUU[i]);
 		if (RadiusM < 0.001)
@@ -882,7 +1257,7 @@ function AdvanceWheelSpin(float DT)
 		V = PointVelocityMps(PointM);
 		SteerRad = 0;
 		if (i == 0 || i == 1)
-			SteerRad = EffectiveSteerRad();
+			SteerRad = V14WheelSteer(i,EffectiveSteerRad());
 		LongDir = SteerLongDir(Fwd, Up, SteerRad);
 		if (VSize(LongDir) < 0.05)
 			LongDir = Fwd;
@@ -898,18 +1273,18 @@ function AdvanceWheelSpin(float DT)
 	}
 }
 
-function rotator WheelWorldRot(int i, vector Fwd, vector Right, vector Up)
+simulated function rotator WheelWorldRot(int i, vector Fwd, vector Right, vector Up)
 {
 	local float SteerRad, C, S, Cs, Ss;
 	local vector LongDir, Axle, MeshX, MeshY, MeshZ;
 
 	// Kingpin = body Up so steer/roll stay correct after chassis Pitch/Roll.
-	// HB227BulldogWheel/WheelR: disc in XZ, axle = local Y (AABB 42Ä‚â€”26Ä‚â€”42).
+	// HB227BulldogWheel/WheelR: disc in XZ, axle = local Y (AABB 42?????????????26?????????????42).
 	// Positive spin = forward roll: front of the tyre moves down (around +Y).
 	// Physical attachments are not moved to fit the mesh.
 	SteerRad = 0;
 	if (i == 0 || i == 1)
-		SteerRad = EffectiveSteerRad();
+		SteerRad = V14WheelSteer(i,EffectiveSteerRad());
 	Cs = Cos(SteerRad);
 	Ss = Sin(SteerRad);
 	LongDir = Fwd * Cs + Right * Ss;
@@ -930,7 +1305,7 @@ function rotator WheelWorldRot(int i, vector Fwd, vector Right, vector Up)
 	return OrthoRotation(MeshX, MeshY, MeshZ);
 }
 
-function UpdateVisualWheels()
+simulated function UpdateVisualWheels()
 {
 	local int i;
 	local vector Fwd, Right, Up, Attach, Axis, Center;
@@ -938,7 +1313,7 @@ function UpdateVisualWheels()
 	if (!bVisualWheelsEnabled)
 		return;
 	GetAxes(Rotation, Fwd, Right, Up);
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		if (VisWheels[i] == None)
 			continue;
@@ -949,7 +1324,7 @@ function UpdateVisualWheels()
 		Axis = Fwd * SuspensionAxisBody[i].X
 			+ Right * SuspensionAxisBody[i].Y
 			+ Up * SuspensionAxisBody[i].Z;
-		Center = Attach + Axis * WheelLengthUUAt(i);
+		Center = Attach + Axis * VisualWheelLengthUUAt(i);
 		VisWheels[i].SetLocation(Center);
 		VisWheels[i].SetRotation(WheelWorldRot(i, Fwd, Right, Up));
 		VisWheels[i].DrawScale3D.X = 1;
@@ -958,7 +1333,7 @@ function UpdateVisualWheels()
 	}
 }
 
-function UpdateChassisVisuals()
+simulated function UpdateChassisVisuals()
 {
 	local vector Fwd, Right, Up;
 	GetAxes(Rotation, Fwd, Right, Up);
@@ -984,8 +1359,8 @@ simulated function PostBeginPlay()
 {
 	local float Hx, Hy, Hz;
 	Super.PostBeginPlay();
-
-	SetPhysics(PHYS_None);
+ if(Role!=ROLE_Authority){SetPhysics(PHYS_None);SetCollision(False,False,False);bCollideWorld=False;return;}
+ SetPhysics(PHYS_None);
 	SetCollision(False, False, False);
 	bCollideWorld = False;
 	bBlockZeroExtentTraces = True;
@@ -996,11 +1371,23 @@ simulated function PostBeginPlay()
 	AccumDt = 0;
 
 	ApplyChassisProfileFromGame();
+ if(HB2TestGame(Level.Game)!=None){bKWI=HB2TestGame(Level.Game).bKWI;bKWI3=HB2TestGame(Level.Game).bKWI3;bKWITime=HB2TestGame(Level.Game).bKWITime;}
+ KWIFrameTime=-1;
+ if(HB2TestGame(Level.Game)!=None){V157Mask=HB2TestGame(Level.Game).V157AssistMask;bV158Recorder=HB2TestGame(Level.Game).bV158Recorder;}
+ if(bV158Recorder)Log("HB2_FR_ENABLED body="$Self$" hz=60 pre=60 post=60 maxEvents=12");
+ if(HB2TestGame(Level.Game)!=None && HB2TestGame(Level.Game).bV154RuntimeActive && (HB2TestGame(Level.Game).V154RuntimeMask&1)!=0 && !UsesSplitBulldog() && ChassisProfile=="p15_vehicle")V155ArchMode=HB2TestGame(Level.Game).V155ArchMode;
+ if(V155ArchMode==5){if(WheelCount==6)V155ArchMode=4;else V155ArchMode=2;}
+ if(V155ArchMode==11){if(WheelCount==6)V155ArchMode=6;else V155ArchMode=8;}
+ if(V155ArchMode>0)Log("HB2_V155_ARCH body="$Self$" mode="$V155ArchMode$" front="$V155HardMinUU(0)$" rear="$V155HardMinUU(2));
+ if(HB2TestGame(Level.Game)!=None && HB2TestGame(Level.Game).bV154RuntimeActive){bV154Active=True;V154Mask=HB2TestGame(Level.Game).V154RuntimeMask;Log("HB2_V154_RUNTIME body="$Self$" active=True mask="$V154Mask);}
+ if(HB2TestGame(Level.Game)!=None && HB2TestGame(Level.Game).bV153RuntimeShadow){bV153WheelShadow=True;Log("HB2_V153_RUNTIME body="$Self$" shadow=True");}
+ if(HB2TestGame(Level.Game)!=None && HB2TestGame(Level.Game).V152RuntimeMode>0){V152WheelMode=HB2TestGame(Level.Game).V152RuntimeMode;Log("HB2_V152_RUNTIME body="$Self$" mode="$V152WheelMode);}
 	EngineRPM = EngineIdleRPM;
 	LastEngineSoundPitch = 64;
 	SoundPitch = 64;
-	if (ModernVehicleProfileActive())
-		AmbientSound = Sound(DynamicLoadObject("ArmadilloSFX.Engine1", class'Sound', True));
+	bManualOccupancy=bStandaloneVehicle || (HB2TestGame(Level.Game)!=None && HB2TestGame(Level.Game).bManualMount);
+ if (ModernVehicleProfileActive() && !bManualOccupancy)
+		AmbientSound = Sound(DynamicLoadObject("ArmadilloSFX.Engine1",class'Sound',True));
 	else
 		AmbientSound = None;
 	Log("HB2_AUDIO_INIT sound="$AmbientSound
@@ -1042,6 +1429,7 @@ simulated function PostBeginPlay()
 	}
 	bReady = True;
 	bLastStepOK = True;
+
 	bLastActorSyncOK = True;
 	LastSafeLoc = Location;
 	NextLogTime = Level.TimeSeconds + 0.25;
@@ -1064,7 +1452,9 @@ simulated function PostBeginPlay()
 		Log("HB2: Vis="$Vis$" nose="$VisNose$" tail="$VisTail
 			$" visualWheels="$bVisualWheelsEnabled);
 		LogVisVersusPhysics();
-	}
+ if(Level.NetMode!=NM_Standalone)NetMakeVisualLocal();
+ }
+ if(Level.NetMode!=NM_Standalone)DrawType=DT_None;
 	Log("HB2_API ready version="$Core.OutAPIVersion$" profile="$ChassisProfile
 		$" control="$ControlProfile$" mass="$MassKg$" halfUU="$ChassisHalfUU$" halfScalar="$HalfExtentUU
 		$" Ikgm2="$BoxInertiaKgM2(0)$","$BoxInertiaKgM2(1)$","$BoxInertiaKgM2(2)
@@ -1077,7 +1467,7 @@ function bool ConfigureSuspension()
 {
 	local int i;
 	local vector A;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		A = class'HB2WorldQuery'.static.UUToMVec(SuspensionAttachmentUU[i]);
 		if (!Core.NativeConfigureSuspensionPoint(i,
@@ -1085,14 +1475,14 @@ function bool ConfigureSuspension()
 			SuspensionAxisBody[i].X, SuspensionAxisBody[i].Y,
 			SuspensionAxisBody[i].Z,
 			class'HB2WorldQuery'.static.UUToM(SuspensionRestUU[i]),
-			class'HB2WorldQuery'.static.UUToM(SuspensionMinUU[i]),
+			class'HB2WorldQuery'.static.UUToM(V155SoftMinUU(i)),
 			class'HB2WorldQuery'.static.UUToM(SuspensionMaxUU[i]),
 			SuspensionSpringNpm[i], SuspensionDamperCompressionNspm[i],
 			SuspensionDamperReboundNspm[i], SuspensionBumpStopNpm[i],
 			SuspensionMinNormalAlignment[i]))
 			return False;
 	}
-	Log("HB2_P1 suspension configured four independent points");
+	Log("HB2_P1 suspension configured points="$WheelCount);
 	return True;
 }
 
@@ -1135,7 +1525,7 @@ function bool PullCoreToActor()
 	V.X = Core.OutVelX_mps; V.Y = Core.OutVelY_mps; V.Z = Core.OutVelZ_mps;
 	P = class'HB2WorldQuery'.static.MToUUVec(P);
 	V = class'HB2WorldQuery'.static.MToUUVec(V);
-	R.Yaw = int(Core.OutYaw_rad * 10430.3783505); // rad Ă˘â€ â€™ UU rotator (~65536/2pi)
+	R.Yaw = int(Core.OutYaw_rad * 10430.3783505); // rad ??????????????????? UU rotator (~65536/2pi)
 	R.Pitch = int(-Core.OutPitch_rad * 10430.3783505);
 	R.Roll = int(-Core.OutRoll_rad * 10430.3783505);
 	if (!SetLocation(P, R))
@@ -1151,9 +1541,65 @@ function bool PullCoreToActor()
 	return True;
 }
 
+function V182Lifecycle(bool bStart)
+{ /* Optional game audio omitted from public physics source. */ }
+function SetMountEngine(bool bStart)
+{
+ if(!bManualOccupancy || Role!=ROLE_Authority || bArmorDestroyed)return;
+ if(bStart)
+ {
+  if(MountEngineState==1 || MountEngineState==2)return;
+  AmbientSound=None;
+  MountEngineState=1;MountEngineUntil=Level.TimeSeconds+1.0;
+  if(V182AudioEnabled() || V183Enabled())V182Lifecycle(True);
+  
+  Log("HB2_MOUNT engine STARTING "$Self);
+ }
+ else
+ {
+  if(MountEngineState==0 || MountEngineState==3)return;
+  AmbientSound=None;
+  V182StopMixer();MountEngineState=3;MountEngineUntil=Level.TimeSeconds+1.0;
+  if(V182AudioEnabled() || V183Enabled())V182Lifecycle(False);
+  
+  Log("HB2_MOUNT engine STOPPING "$Self);
+ }
+}
+function TickMountEngine()
+{
+ if(!bManualOccupancy || bArmorDestroyed)return;
+ if(MountEngineState==1 && Level.TimeSeconds>=MountEngineUntil)
+ {
+  MountEngineState=2;AmbientSound=Sound(DynamicLoadObject("ArmadilloSFX.Engine1",class'Sound',True));
+  Log("HB2_MOUNT engine RUNNING "$Self);
+ }
+ else if(MountEngineState==3 && Level.TimeSeconds>=MountEngineUntil)
+ {
+  MountEngineState=0;AmbientSound=None;
+  Log("HB2_MOUNT engine PARKED "$Self);
+ }
+ if(MountEngineState!=2){LastGas=0;LastSteer=0;LastBrake=1;}
+}
+simulated function vector DriverSeatLocation()
+{
+ local vector X,Y,Z;
+ GetAxes(Rotation,X,Y,Z);
+ return Location + X*DriverSeatOffsetUU.X + Y*DriverSeatOffsetUU.Y + Z*DriverSeatOffsetUU.Z;
+}
+function SyncDriverSeat()
+{
+ if(CrushDriver!=None && CrushDriver.bEntered && CrushDriver.Body==Self)
+  CrushDriver.SetLocation(DriverSeatLocation());
+ if(ExternalSeat!=None && ExternalSeat.Driver!=None)
+  ExternalSeat.Driver.SetLocation(DriverSeatLocation());
+}
 function SetCrushDriver(HB2Driver D)
 {
-	CrushDriver = D;
+ if(Role!=ROLE_Authority)return;
+ if(Level.NetMode!=NM_Standalone && CrushDriver!=None && D==None){LastGas=0;LastSteer=0;LastBrake=1;bDriverActive=False;}
+	if(D!=None)SetMountEngine(True);
+ if(D==None && CrushDriver!=None)SetMountEngine(False);
+ CrushDriver = D;
 	if (D != None)
 		Instigator = D;
 	else
@@ -1320,22 +1766,39 @@ function bool SweepPawnCylinder(vector StartUU, vector DeltaUU, Pawn P,
 	return True;
 }
 
-function bool CanCollideWithPawn(ScriptedPawn SP)
+function bool CanCollideWithPawn(Pawn SP)
 {
-	return SP != None && !SP.bDeleteMe && SP.Health > 0 && SP.bCollideActors
-		&& !SP.bIsPlayer && !SP.IsA('PlayerPawn') && !SP.IsA('HB2Driver')
-		&& SP != CrushDriver;
+ if(SP==None || SP.bDeleteMe || SP.Health<=0 || !SP.bCollideActors || SP==CrushDriver || SP==Instigator)return False;
+ if(ExternalSeat!=None && SP==ExternalSeat.Driver)return False;
+ if(HB2Driver(SP)!=None && HB2Driver(SP).bEntered)return False;
+ return True;
+}
+function bool ShouldSolvePawnContact(Pawn SP)
+{
+ return bPawnSolverContactsEnabled && CanCollideWithPawn(SP) && SP.Mass>=PawnSolverMinMass;
+}
+function EnsurePawnCollisionManager(float DT)
+{
+ if(Role!=ROLE_Authority || !ModernVehicleProfileActive() || bArmorDestroyed)return;
+ if(!(bPawnBlockingEnabled || bPawnSolverContactsEnabled || bWheelPawnContactEnabled || bUnderbodyCrushEnabled || bCarcassCrushEnabled)){if(PawnCollisionManager!=None){PawnCollisionManager.Destroy();PawnCollisionManager=None;}return;}
+ if(PawnCollisionManager==None)
+ {
+  PawnCollisionManager=Spawn(class'HB2PawnCollisionManager',Self);
+  if(PawnCollisionManager!=None)PawnCollisionManager.Body=Self;
+ }
+ if(PawnCollisionManager!=None)PawnCollisionManager.RefreshCandidates(DT);
 }
 
 function GatherPawnContact(vector StartUU, vector PredVelM)
 {
-	local ScriptedPawn SP;
+	local Pawn SP;
 	local vector DeltaUU, Center, N, Point, RayEnd, HitLoc, HitNorm, Bounds;
 	local float RadiusUU, T, DepthUU, SupportUU, ClosingMps;
+ local int PawnIndex;
 
 	PawnContact = None;
 	PawnContactTime = 2.0;
-	if (!bPawnCrushEnabled || !ModernVehicleProfileActive())
+	if (!bPawnSolverContactsEnabled || !ModernVehicleProfileActive() || PawnCollisionManager==None || bArmorDestroyed)
 		return;
 
 	DeltaUU = class'HB2WorldQuery'.static.MToUUVec(PredVelM * FixedDt);
@@ -1343,9 +1806,10 @@ function GatherPawnContact(vector StartUU, vector PredVelM)
 	Center = StartUU + DeltaUU * 0.5;
 	// RadiusActors tests actor origins, so use PawnList and size-aware
 	// bounds to handle large creatures as well as small ones.
-	foreach AllActors(class'ScriptedPawn', SP)
+	for(PawnIndex=0;PawnIndex<PawnCollisionManager.Candidates.Size();PawnIndex++)
 	{
-		if (!CanCollideWithPawn(SP))
+ SP=PawnCollisionManager.Candidates[PawnIndex];
+ if (!ShouldSolvePawnContact(SP))
 			continue;
 		RadiusUU = VSize(Bounds) + VSize(DeltaUU) * 0.5
 			+ FMax(SP.CollisionHeight, SP.CollisionRadius) + CrushSearchPaddingUU;
@@ -1360,8 +1824,8 @@ function GatherPawnContact(vector StartUU, vector PredVelM)
 		Point = StartUU + DeltaUU * T;
 		SupportUU = class'HB2WorldQuery'.static.OBBSupportRadius(ChassisHalfUU, Rotation, N);
 		RayEnd = Point - N * FMax(0.0, SupportUU - FMin(DepthUU, SupportUU));
-		if (Trace(HitLoc, HitNorm, RayEnd, Point, True, vect(0,0,0), True, 0,
-			class'HB2WorldQuery'.static.VehicleTraceFlags(True)) != None)
+		if (class'HB2WorldQuery'.static.V15Trace(Self,HitLoc, HitNorm, RayEnd, Point, True, vect(0,0,0),
+			class'HB2WorldQuery'.static.VehicleTraceFlags(True),4) != None)
 			continue;
 		PawnContact = SP;
 		PawnContactTime = T;
@@ -1405,42 +1869,29 @@ function bool ConstrainPawnContact()
 		Core.OutAngX_radps, Core.OutAngY_radps, Core.OutAngZ_radps);
 }
 
+function DamagePawnContact(Pawn P,int DamageI,vector Hit,vector Momentum,string Source)
+{
+ if(Role!=ROLE_Authority || !bPawnCrushEnabled || !CanCollideWithPawn(P) || DamageI<=0 || CrushCooldownActive(P))return;
+ ArmCrushCooldown(P);
+ P.TakeDamage(DamageI,CrushInstigator(),Hit,Momentum,'Crushed');
+ LastCrushDamage=DamageI;
+ Log("HB2_PAWN_DAMAGE source="$Source$" pawn="$P.Class$" dmg="$DamageI$" hp="$P.Health);
+}
+function DamagePawnImpact(Pawn P,float ClosingMps,vector Hit,vector N)
+{
+ local float Span,DamageF;
+ local int DamageI;
+ if(ClosingMps<CrushEnterMps || CrushCooldownActive(P))return;
+ Span=FMax(0.05,CrushRefMps-CrushEnterMps);
+ DamageF=CrushDamageAtRef*(ClosingMps-CrushEnterMps)/Span;
+ DamageI=int(FClamp(DamageF,0,CrushDamageAtRef*CrushDamageMaxMult)+0.5);
+ LastCrushClosingMps=ClosingMps;
+ DamagePawnContact(P,DamageI,Hit,-N*(MassKg*ClosingMps*0.35),"impact");
+}
 function ApplyPawnCrush()
 {
-	local ScriptedPawn SP;
-	local float ClosingMps, Span, DamageF;
-	local int DamageI;
-	local Pawn Killer;
-	local bool bAlreadyInContact;
-
-	SP = PawnContact;
-	if (Role != ROLE_Authority || !CanCollideWithPawn(SP))
-		return;
-	bAlreadyInContact = CrushCooldownActive(SP);
-	ArmCrushCooldown(SP);
-	ClosingMps = PawnContactClosingMps;
-	Killer = CrushInstigator();
-	if (!bAlreadyInContact && ClosingMps >= CrushEnterMps)
-	{
-		Span = FMax(0.05, CrushRefMps - CrushEnterMps);
-		DamageF = CrushDamageAtRef * (ClosingMps - CrushEnterMps) / Span;
-		DamageI = int(FClamp(DamageF, 0.0, CrushDamageAtRef * CrushDamageMaxMult) + 0.5);
-		if (DamageI > 0)
-		{
-			SP.TakeDamage(DamageI, Killer, PawnContactPointUU,
-				-PawnContactNormal * (MassKg * ClosingMps * 0.35), 'Crushed');
-			LastCrushDamage = DamageI;
-			LastCrushClosingMps = ClosingMps;
-		}
-	}
-	if (!bAlreadyInContact && Level.TimeSeconds >= NextCrushLogTime)
-	{
-		NextCrushLogTime = Level.TimeSeconds + 0.20;
-		Log("HB2_CRUSH pawn="$SP.Class$" closingMps="$ClosingMps
-			$" dmg="$DamageI$" healthLeft="$SP.Health
-			$" speedAfterMps="$Core.OutSpeed_mps$" normal="$PawnContactNormal
-			$" toi="$PawnContactTime$" instigator="$Killer);
-	}
+ if(Role!=ROLE_Authority || !CanCollideWithPawn(PawnContact))return;
+ DamagePawnImpact(PawnContact,PawnContactClosingMps,PawnContactPointUU,PawnContactNormal);
 }
 
 function string ClassifyHit(Actor Hit)
@@ -1495,11 +1946,96 @@ function int ContactFeatureId(Actor Hit, bool bGround)
 	return 200 + Kind;
 }
 
-function vector ContactSurfaceVelocityMps(Actor Hit)
+function int KWIFind(Mover M)
 {
-	if (Hit == None || Hit == Level)
-		return vect(0,0,0);
-	return class'HB2WorldQuery'.static.UUToMVec(Hit.Velocity);
+ local int I;
+ for(I=0;I<KWITracks.Size();I++)
+  if(KWITracks[I].Surface==M)return I;
+ return -1;
+}
+function KWISample()
+{
+ local Mover M;
+ local int I;
+ local float T;
+ local vector Lo,Hi;
+ if(!bKWI)return;
+ T=Level.TimeSeconds;
+ if(KWIFrameTime==T && KWITracks.Size()>0)return;
+ KWIFrameTime=T;bKWICandidate=False;
+ foreach AllActors(class'Mover',M)
+ {
+  I=KWIFind(M);
+  if(I<0)
+  {
+   I=KWITracks.Size();KWITracks.SetSize(I+1);
+   KWITracks[I].Surface=M;KWITracks[I].Stamp=T;
+  }
+  KWITracks[I].Dt=T-KWITracks[I].Stamp;
+  KWITracks[I].PrevPos=KWITracks[I].Pos;
+  KWITracks[I].PrevX=KWITracks[I].X;KWITracks[I].PrevY=KWITracks[I].Y;KWITracks[I].PrevZ=KWITracks[I].Z;
+  KWITracks[I].Pos=M.Location;
+  GetAxes(M.Rotation,KWITracks[I].X,KWITracks[I].Y,KWITracks[I].Z);
+  KWITracks[I].Stamp=T;
+  if(M.bCollideActors && M.bBlockActors && Core!=None)
+  {
+   Lo=Core.V141MoverBounds(M,False);Hi=Core.V141MoverBounds(M,True);
+   if(Location.X>=Lo.X-512 && Location.X<=Hi.X+512 && Location.Y>=Lo.Y-512 && Location.Y<=Hi.Y+512 && Location.Z>=Lo.Z-512 && Location.Z<=Hi.Z+512)bKWICandidate=True;
+  }
+ }
+}
+function vector KWIDisplacement(int I,vector P)
+{
+ local vector R,Prev;
+ R=P-KWITracks[I].Pos;
+ Prev=KWITracks[I].PrevPos+KWITracks[I].PrevX*(R Dot KWITracks[I].X)
+  +KWITracks[I].PrevY*(R Dot KWITracks[I].Y)+KWITracks[I].PrevZ*(R Dot KWITracks[I].Z);
+ return P-Prev;
+}
+function vector ContactSurfaceVelocityMps(Actor Hit,optional vector PointUU)
+{
+ local int I;
+ if(Hit==None || Hit==Level)return vect(0,0,0);
+ if(bKWI && Mover(Hit)!=None)
+ {
+  I=KWIFind(Mover(Hit));
+  if(I>=0 && KWITracks[I].Dt>0.0001 && KWITracks[I].Dt<=0.25)
+   return KWIDisplacement(I,PointUU)/(52.5*KWITracks[I].Dt);
+ }
+ return class'HB2WorldQuery'.static.UUToMVec(Hit.Velocity);
+}
+// Align a translational mover plane sampled at engine-frame end to
+// the beginning of the fixed solver step. No changes to the actor.
+function vector KWIWheelPlane(Actor Hit,vector P)
+{
+ local int I;
+ if(!bKWITime || !V171Enabled() || Mover(Hit)==None)return P;
+ I=KWIFind(Mover(Hit));
+ if(I<0 || KWITracks[I].Dt<0.0001 || KWITracks[I].Dt>0.1)return P;
+ if((KWITracks[I].X Dot KWITracks[I].PrevX)<0.99999 || (KWITracks[I].Y Dot KWITracks[I].PrevY)<0.99999 || (KWITracks[I].Z Dot KWITracks[I].PrevZ)<0.99999)return P;
+ return P-(KWITracks[I].Pos-KWITracks[I].PrevPos)*FMin(KWIPlaneAge,KWITracks[I].Dt)/KWITracks[I].Dt;
+}
+function float KWITravelAllowance(Actor Hit, vector PointUU, vector Axis)
+{
+ local int I;
+ if(!bKWI || Mover(Hit)==None)return 0;
+ I=KWIFind(Mover(Hit));
+ if(I<0 || KWITracks[I].Dt<=0.0001 || KWITracks[I].Dt>0.25)return 0;
+ return Abs(KWIDisplacement(I,PointUU) Dot Axis);
+}
+function KWIReport()
+{
+ local int I,J,N;
+ local vector V;
+ if(!bKWI || Level.TimeSeconds<KWINextLog)return;
+ KWINextLog=Level.TimeSeconds+0.25;
+ for(I=0;I<KWITracks.Size();I++)
+ {
+  if(KWITracks[I].Surface==None || VSize(KWITracks[I].Pos-Location)>6000)continue;
+  N=0;for(J=0;J<WheelCount;J++)if(LastWheelHitActor[J]==KWITracks[I].Surface && PrevWheelHadContact[J]==1)N++;
+  V=ContactSurfaceVelocityMps(KWITracks[I].Surface,Location)*52.5;
+  Log("HB2_KWI body="$Self$" mover="$KWITracks[I].Surface$" loc="$KWITracks[I].Pos$" dt="$KWITracks[I].Dt$" measuredUU="$V$" engineUU="$KWITracks[I].Surface.Velocity$" wheelSupports="$N$" penUU="$LastMaxPenUU);
+ }
 }
 
 function AddPointContact(
@@ -1514,7 +2050,7 @@ function AddPointContact(
 	local vector PointM, SurfaceVelM;
 	if (FrictionScale<=0.0) FrictionScale=1.0;
 	PointM = class'HB2WorldQuery'.static.UUToMVec(PointUU);
-	SurfaceVelM = ContactSurfaceVelocityMps(Hit);
+	SurfaceVelM = ContactSurfaceVelocityMps(Hit,PointUU);
 	Core.NativeAddContactAtPoint(
 		PointM.X, PointM.Y, PointM.Z,
 		HitNorm.X, HitNorm.Y, HitNorm.Z,
@@ -1523,7 +2059,8 @@ function AddPointContact(
 		SurfaceVelM.X, SurfaceVelM.Y, SurfaceVelM.Z,
 		FeatureId);
 	ContactCount++;
-	LastContactPointUU = PointUU;
+	if(bV158Sample)V158Contact(PointUU,HitNorm,PenUU,Hit,FeatureId,Friction*FrictionScale);
+ LastContactPointUU = PointUU;
 	LastApplyPointUU = PointUU;
 	LastContactNormal = HitNorm;
 	LastHitActor = Hit;
@@ -1535,6 +2072,62 @@ function AddPointContact(
 // 1-4 contacts on a verified world plane. Corners in front of the plane are
 // skipped so a vertex/edge stays a vertex/edge. Distinct feature IDs keep
 // Core3D from merging them into one impulse.
+ // V11.1: local slice of the chassis OBB at the actual reaction point.
+function float V111LocalDepth(vector Center,vector Point,vector N)
+{
+ local vector P,D;
+ local float NearT,FarT;
+ P=(Point-Center) << Rotation;
+ D=Normal(N) << Rotation;
+ if(VSize(D)<0.5)return 0;
+ NearT=-100000;FarT=100000;
+ if(!V9ClipPlane(P,D,vect(1,0,0),ChassisHalfUU.X,NearT,FarT))return 0;
+ if(!V9ClipPlane(P,D,vect(-1,0,0),ChassisHalfUU.X,NearT,FarT))return 0;
+ if(!V9ClipPlane(P,D,vect(0,1,0),ChassisHalfUU.Y,NearT,FarT))return 0;
+ if(!V9ClipPlane(P,D,vect(0,-1,0),ChassisHalfUU.Y,NearT,FarT))return 0;
+ if(!V9ClipPlane(P,D,vect(0,0,1),ChassisHalfUU.Z,NearT,FarT))return 0;
+ if(!V9ClipPlane(P,D,vect(0,0,-1),ChassisHalfUU.Z,NearT,FarT))return 0;
+ if(FarT<0 || NearT>=0)return 0;
+ return -NearT;
+}
+function float V111PlaneDepth(vector Center,vector Point,vector N,float OldDepth)
+{
+ local float Depth;
+ Depth=V111LocalDepth(Center,Point,N);
+ V111DepthChecks++;
+ V111MaxDepthDelta=FMax(V111MaxDepthDelta,OldDepth-Depth);
+ if(Depth<=0.01)V111DepthRejects++;
+ else if(Depth<OldDepth-0.01)V111DepthReduced++;
+ if(bDiagnosticLog && OldDepth-Depth>12 && V111DepthChecks<=32)
+  Log("HB2_V111_DEPTH old="$OldDepth$" local="$Depth$" p="$Point$" n="$N);
+ return FMin(OldDepth,Depth);
+}
+function bool V121VerifySample(vector Center,vector Plane,vector Normal0,out vector Point,out float Depth)
+{
+ local vector N,H,HN,LocalH;
+ local Actor Hit;
+ local float Dist,NewDepth;
+ bV121LastVerified=False;
+ if(Depth<26.25)return True;
+ N=Normal(Normal0);V121Checks++;
+ if(!class'HB2WorldQuery'.static.GroundQuery(Self,Point+N*8,-N,16,False,H,HN,Dist,Hit)
+  || Hit!=Level || (Normal(HN) Dot N)<0.98 || VSize(H-Point)>3
+  || Abs((H-Plane) Dot N)>2)
+ {V121Rejects++;return False;}
+ LocalH=(H-Center)<<Rotation;
+ // Tolerance covers Unreal rotation quantisation at a corner only.
+ NewDepth=Core.NativeV12Depth(LocalH,N<<Rotation,ChassisHalfUU+vect(0.1,0.1,0.1),Depth);
+ if(NewDepth<0){V121Ambiguous++;return True;}
+ bV121LastVerified=True;
+ if(NewDepth<Depth-0.25){V121Reduced++;Depth=NewDepth;Point=H;}
+ return True;
+}
+function int V122Feature(int Id, float Depth, bool bVerified)
+{
+ if(bV122Recovery && bVerified && Depth>=10.5)
+ {V122DeepContacts++;return Id+1073741824;}
+ return Id;
+}
 function int AddVerifiedPlaneContacts(
 	vector ProposedUU,
 	vector SurfaceUU,
@@ -1546,9 +2139,11 @@ function int AddVerifiedPlaneContacts(
 	local vector Extent, C0, C1, C2, C3, Corner, Apply, LocalSurface;
 	local float PenUU, Sep, MaxRxN, BestSep, SecondSep;
 	local int i, Added, BaseId, BestI, SecondI;
+ local bool bNativeBSP,bSampleOK;
 
 	HitNorm = Normal(HitNorm);
 	Extent = ChassisHalfUU;
+ bNativeBSP=bV121FiniteManifold && bSuspensionEnabled && Hit==Level;
 	class'HB2WorldQuery'.static.OBBFaceCorners(
 		ProposedUU, Extent, Rotation, HitNorm, C0, C1, C2, C3);
 	BaseId = ContactFeatureId(Hit, bGround);
@@ -1591,7 +2186,8 @@ function int AddVerifiedPlaneContacts(
 			continue;
 		}
 		MaxRxN = FMax(MaxRxN, VSize((Apply - ProposedUU) Cross HitNorm));
-		AddPointContact(Apply, HitNorm, PenUU, ContactRestitution, Hit, BaseId + i * 10);
+		if(bNativeBSP && !V121VerifySample(ProposedUU,SurfaceUU,HitNorm,Apply,PenUU))continue;
+		AddPointContact(Apply, HitNorm, PenUU, ContactRestitution, Hit, V122Feature(BaseId + i * 10,PenUU,bNativeBSP && bV121LastVerified));
 		if (Added == 0)
 		{
 			LastApplyPointUU = Apply;
@@ -1616,8 +2212,10 @@ function int AddVerifiedPlaneContacts(
 				Self, Hit, Apply, SurfaceUU, HitNorm, bVerifyMeshFootprints))
 		{
 			MaxRxN = FMax(MaxRxN, VSize((Apply - ProposedUU) Cross HitNorm));
-			AddPointContact(Apply, HitNorm, PenUU, ContactRestitution, Hit, BaseId + SecondI * 10);
-			Added++;
+			bSampleOK=True;
+			if(bNativeBSP)bSampleOK=V121VerifySample(ProposedUU,SurfaceUU,HitNorm,Apply,PenUU);
+			if(bSampleOK)AddPointContact(Apply, HitNorm, PenUU, ContactRestitution, Hit, V122Feature(BaseId + SecondI * 10,PenUU,bNativeBSP && bV121LastVerified));
+			if(bSampleOK)Added++;
 		}
 		else
 			ChassisFootprintRejectCount++;
@@ -1644,12 +2242,15 @@ function int AddVerifiedPlaneContacts(
 			Apply = class'HB2WorldQuery'.static.ProjectOnPlane(ProposedUU, SurfaceUU, HitNorm);
 		PenUU = FMax(0.0, class'HB2WorldQuery'.static.OBBSupportRadius(Extent, Rotation, HitNorm)
 			- ((ProposedUU - SurfaceUU) Dot HitNorm));
-		LastContactRUU = Apply - ProposedUU;
+		if(bV111LocalBSPDepth && bSuspensionEnabled && Hit==Level)
+        { PenUU=V111PlaneDepth(ProposedUU,Apply,HitNorm,PenUU); if(PenUU<=0.01)return 0; }
+        LastContactRUU = Apply - ProposedUU;
 		LastRxNLenUU = VSize(LastContactRUU Cross HitNorm);
 		LastChassisContactMode = "plane_com";
 		LastManifoldAdded = 1;
 		LastFeatureBase = BaseId;
-		AddPointContact(Apply, HitNorm, PenUU, ContactRestitution, Hit, BaseId);
+		if(bNativeBSP && !V121VerifySample(ProposedUU,SurfaceUU,HitNorm,Apply,PenUU))return 0;
+ AddPointContact(Apply, HitNorm, PenUU, ContactRestitution, Hit, V122Feature(BaseId,PenUU,bNativeBSP && bV121LastVerified));
 		return 1;
 	}
 	LastRxNLenUU = MaxRxN;
@@ -1687,7 +2288,9 @@ function float WheelSpringNAt(int i)
 	if (i == 0) return Core.OutWheel0Spring_N;
 	if (i == 1) return Core.OutWheel1Spring_N;
 	if (i == 2) return Core.OutWheel2Spring_N;
-	return Core.OutWheel3Spring_N;
+	if (i == 3) return Core.OutWheel3Spring_N;
+ if (i == 4) return Core.OutWheel4Spring_N;
+ return Core.OutWheel5Spring_N;
 }
 
 function float WheelDamperNAt(int i)
@@ -1695,7 +2298,9 @@ function float WheelDamperNAt(int i)
 	if (i == 0) return Core.OutWheel0Damper_N;
 	if (i == 1) return Core.OutWheel1Damper_N;
 	if (i == 2) return Core.OutWheel2Damper_N;
-	return Core.OutWheel3Damper_N;
+	if (i == 3) return Core.OutWheel3Damper_N;
+ if (i == 4) return Core.OutWheel4Damper_N;
+ return Core.OutWheel5Damper_N;
 }
 
 function bool AcceptWheelProbe(
@@ -1728,7 +2333,7 @@ function bool AcceptWheelProbe(
 
 // Disc probes, not a sphere sweep. 227k Extent Trace is AABB. One contact
 // is chosen: prefer the longer cluster when probes straddle a BSP edge;
-// if compression exceeds |v_attachĂ‚Â·D|Ă‚Â·dt+10 UU and the previous plane is
+// if compression exceeds |v_attach?????????D|?????????dt+10 UU and the previous plane is
 // gone, that substep is an honest miss (no sticky contact, no bump slam).
 function RefineWheelSupport(
 	int I, vector AttachUU, vector AxisDown, float RadiusUU, Actor SurfaceActor,
@@ -1786,6 +2391,73 @@ function bool ConfirmDeepWheelHit(int I, vector Attach, vector Down, float Radiu
 }
 
 
+function bool V113RecoverWheel(int I,vector Attach,vector Down,vector LongDir,vector Axle,float Radius,out vector P,out vector N,out float Length,out Actor Surface)
+{
+ local int J;
+ local vector Offset,H,HN,T,Q,QN;
+ local float Dist,Align,L,Best,Delta;
+ local Actor Hit,Verified;
+ if(!bV113WheelRecovery || (-Down.Z)<0.55)return False;
+ Best=100000;
+ for(J=0;J<6+4*int(bV123WheelGeometry);J++)
+ {
+  if(J==0)Offset=(LongDir*0.55+Axle*0.35)*Radius;
+  else if(J==1)Offset=(LongDir*0.55-Axle*0.35)*Radius;
+  else if(J==2)Offset=(-LongDir*0.55+Axle*0.35)*Radius;
+  else if(J==3)Offset=(-LongDir*0.55-Axle*0.35)*Radius;
+  else if(J==4)Offset=LongDir*Radius*0.82;
+  else if(J==5)Offset=-LongDir*Radius*0.82;
+  else
+  {
+   if(Best<100000)break;
+   if(J==6)Offset=(LongDir*0.78+Axle*0.48)*Radius;
+   else if(J==7)Offset=(LongDir*0.78-Axle*0.48)*Radius;
+   else if(J==8)Offset=(-LongDir*0.78+Axle*0.48)*Radius;
+   else Offset=(-LongDir*0.78-Axle*0.48)*Radius;
+  }
+  if(!class'HB2WorldQuery'.static.GroundQuery(Self,Attach+Offset,Down,SuspensionMaxUU[I]+Radius+8,True,H,HN,Dist,Hit))continue;
+  HN=Normal(HN);Align=-(Down Dot HN);
+  if(HN.Z<0.35 || Align<0.45)continue;
+  if(bV123WheelGeometry)L=Core.NativeV12WheelLength(Attach-H,Down,HN,Radius,SuspensionMaxUU[I]);
+  else L=(((Attach-H) Dot HN)-Radius)/Align;
+  if(L<0 || L>SuspensionMaxUU[I])continue;
+  T=Attach+Down*L-HN*Radius;
+  if(VSize(T-H)>Radius*0.85)continue;
+  if(PrevWheelHadContact[I]==1)
+  {
+   Delta=Abs(LastWheelCompressRateMps[I])*52.5*FixedDt+10;
+   if(PrevWheelLengthUU[I]-L>Delta)continue;
+  }
+  if(!class'HB2WorldQuery'.static.GroundQuery(Self,T+HN*4,-HN,8,True,Q,QN,Dist,Verified))continue;
+  if(Verified!=Hit || (Normal(QN) Dot HN)<0.995 || VSize(Q-T)>0.35)continue;
+  // Prefer the least compressed verified support, not a sharp false bump.
+  if(SuspensionMaxUU[I]-L>=Best)continue;
+  Best=SuspensionMaxUU[I]-L;Length=L;P=Q;N=Normal(QN);Surface=Hit;
+ }
+ return Best<100000;
+}
+// KWI3 speculative wheel-plane row; UCS alone decides normal impulse.
+function bool KWI3PredictWheel(int I,vector Attach,vector Down,float Radius,out vector P,out vector N,out float Length,out Actor Surface)
+{
+ local vector H,HN,Rel,Start;
+ local float Dist,Align,L,Travel,Lat;
+ local Actor Hit;
+ if(!bKWI3 || !bKWICandidate || !V171Enabled())return False;
+ Start=Attach-Down*24;
+ if(!class'HB2WorldQuery'.static.GroundQuery(Self,Start,Down,SuspensionMaxUU[I]+Radius+24+32,True,H,HN,Dist,Hit))return False;
+ if(Mover(Hit)==None || !Hit.bCollideActors || !Hit.bBlockActors || VSize(HN)<0.5)return False;
+ HN=Normal(HN);Align=-(Down Dot HN);
+ if(Align<0.7 || HN.Z<0.45)return False;
+ Rel=PointVelocityMps(class'HB2WorldQuery'.static.UUToMVec(Attach))-ContactSurfaceVelocityMps(Hit,H);
+ if(VSize(ContactSurfaceVelocityMps(Hit,H))<0.05)return False;
+ Travel=FClamp((-(Rel Dot HN)*FixedDt+0.5*FMax(0,-(CoreGravityMps2 Dot HN))*FixedDt*FixedDt)*52.5/Align,0,32);
+ if(Travel<0.1)return False;
+ L=(((Attach-H) Dot HN)-Radius)/Align;
+ Lat=VSize((H+HN*Radius)-(Attach+Down*L));
+ if(L < -FMin(24,Travel+2) || L>SuspensionMaxUU[I]+Travel+0.5 || Lat>Radius*0.70)return False;
+ Length=FClamp(L,0,SuspensionMaxUU[I]);P=H;N=HN;Surface=Hit;
+ KWI3PredictCount++;KWI3PredictTotal++;return True;
+}
 function bool QueryWheelContact(int i, vector BodyCenterUU)
 {
 	local vector AttachUU, AxisDown, Fwd, Right, Up, LongDir, Axle, Offset;
@@ -1803,7 +2475,9 @@ function bool QueryWheelContact(int i, vector BodyCenterUU)
 	local vector PointM, SurfaceVelM, SurfaceP, SurfaceN;
 	local float CenterToSurf, HitTime;
 	local string Src;
-	local bool bHit;
+	local bool bHit,bBatch;
+
+ local int BatchCount;
 
 	GetAxes(Rotation, Fwd, Right, Up);
 	AttachUU = BodyCenterUU + (SuspensionAttachmentUU[i] >> Rotation);
@@ -1814,7 +2488,7 @@ function bool QueryWheelContact(int i, vector BodyCenterUU)
 	// Wheel ground probes must use the same effective steering angle as tyre
 	// forces and visual wheel geometry. Raw steering diverges at speed.
 	if (i == 0 || i == 1)
-		SteerRad = EffectiveSteerRad();
+		SteerRad = V14WheelSteer(i,EffectiveSteerRad());
 	Cs = Cos(SteerRad);
 	Ss = Sin(SteerRad);
 	LongDir = Fwd * Cs + Right * Ss;
@@ -1829,6 +2503,12 @@ function bool QueryWheelContact(int i, vector BodyCenterUU)
 	else
 		GroundMove = vect(0,0,0);
 	NCand = 0;
+ if((V152WheelMode==1 || V152WheelMode==2) && !bV151Shadow && !bV15Profile && !bKWICandidate)
+ {
+  BatchCount=7;if(VSize(GroundMove)>=0.5)BatchCount=9;
+  bBatch=Core.V152WheelRays(Self,AttachUU,Normal(AxisDown)*RayLengthUU,LongDir,Axle,GroundMove,RadiusUU,BatchCount,V152BatchHit,V152BatchP,V152BatchN);
+  if(!bBatch)V152Fallback++;
+ }
 
 	for (p = 0; p < 13; ++p)
 	{
@@ -1836,7 +2516,8 @@ function bool QueryWheelContact(int i, vector BodyCenterUU)
 			break;
 		if (p >= 7 && p < 9 && VSize(GroundMove) < 0.5)
 			continue;
-		if (p == 0)
+		if(!(bBatch && p<9 && V152WheelMode==2)){
+if (p == 0)
 			Offset = vect(0,0,0);
 		else if (p == 1)
 			Offset = LongDir * (RadiusUU * 0.55);
@@ -1862,9 +2543,30 @@ function bool QueryWheelContact(int i, vector BodyCenterUU)
 			Offset = (-LongDir * 0.44 + Axle * 0.31) * RadiusUU;
 		else
 			Offset = (-LongDir * 0.44 - Axle * 0.31) * RadiusUU;
-		bHit = class'HB2WorldQuery'.static.GroundQuery(
+		}
+if(bBatch && p<9 && V152WheelMode==2)
+  {
+   Hit=V152BatchHit[p];bHit=(Hit!=None);
+   if(bHit){HitLoc=V152BatchP[p];HitNorm=V152BatchN[p];}
+  }
+  else
+  {
+bHit = class'HB2WorldQuery'.static.GroundQuery(
 			Self, AttachUU + Offset, AxisDown, RayLengthUU, True,
 			HitLoc, HitNorm, HitDistUU, Hit);
+		   if(bBatch && p<9 && V152WheelMode==1)
+   {
+    V152Compared++;
+    if(Hit!=V152BatchHit[p] || (bHit && (HitLoc!=V152BatchP[p] || HitNorm!=V152BatchN[p])))
+    {
+     V152Mismatch++;
+     if(Hit!=V152BatchHit[p])V152ActorMismatch++;
+     if(bHit && HitLoc!=V152BatchP[p])V152PointMismatch++;
+     if(bHit && HitNorm!=V152BatchN[p])V152NormalMismatch++;
+     if(V152Mismatch<=3)Log("HB2_V152_DIFF step="$TotalStepCount$" wheel="$i$" probe="$p$" actor="$Hit$"/"$V152BatchHit[p]$" p="$HitLoc$"/"$V152BatchP[p]$" n="$HitNorm$"/"$V152BatchN[p]);
+    }
+   }
+  }
 		if (!bHit)
 			continue;
 		if (!AcceptWheelProbe(i, AttachUU, AxisDown, HitLoc, HitNorm,
@@ -2019,6 +2721,7 @@ function bool QueryWheelContact(int i, vector BodyCenterUU)
 	{
 		PhysDeltaUU = Abs(LastWheelCompressRateMps[i])
 			* class'HB2WorldQuery'.static.MToUU(FixedDt) + 10.0;
+		if(BestHit==LastWheelHitActor[i])PhysDeltaUU+=KWITravelAllowance(BestHit,BestP,AxisDown);
 		if (PrevWheelLengthUU[i] - BestL > PhysDeltaUU)
 		{
 			NearMin = 100000;
@@ -2057,7 +2760,12 @@ function bool QueryWheelContact(int i, vector BodyCenterUU)
 			WheelRealImpactCount++;
 	}
 
-	LastWheelProbeCount[i] = NCand;
+	if(Pick<0 && KWI3PredictWheel(i,AttachUU,AxisDown,RadiusUU,BestP,BestN,BestL,BestHit)){Pick=102;Src="kwi3_predict";}
+ if(Pick<0 && V113RecoverWheel(i,AttachUU,AxisDown,LongDir,Axle,RadiusUU,BestP,BestN,BestL,BestHit))
+    {
+        Pick=101;Src="v113_verified";V113Recovered++;
+    }
+    LastWheelProbeCount[i] = NCand;
 	LastWheelProbeMinL[i] = 0;
 	LastWheelProbeMaxL[i] = 0;
 	if (NCand > 0)
@@ -2066,7 +2774,7 @@ function bool QueryWheelContact(int i, vector BodyCenterUU)
 		LastWheelProbeMaxL[i] = MaxL;
 	}
 	LastWheelProbePick[i] = -1;
-	if (Pick == 100)
+	if (Pick >= 100)
 		LastWheelProbePick[i] = 99;
 	else if (Pick >= 0 && Pick < 12)
 		LastWheelProbePick[i] = CandProbe[Pick];
@@ -2092,8 +2800,8 @@ function bool QueryWheelContact(int i, vector BodyCenterUU)
 		PrevWheelLengthUU[i] = BestL;
 		PrevWheelNormal[i] = BestN;
 		PrevWheelHadContact[i] = 1;
-		PointM = class'HB2WorldQuery'.static.UUToMVec(BestP);
-		SurfaceVelM = ContactSurfaceVelocityMps(BestHit);
+		PointM = class'HB2WorldQuery'.static.UUToMVec(KWIWheelPlane(BestHit,BestP));
+		SurfaceVelM = ContactSurfaceVelocityMps(BestHit,BestP);
 		LastWheelCompressRateMps[i] =
 			(PointVelocityMps(class'HB2WorldQuery'.static.UUToMVec(AttachUU))
 			- SurfaceVelM) Dot AxisDown;
@@ -2126,6 +2834,287 @@ function bool QueryWheelContact(int i, vector BodyCenterUU)
 	return False;
 }
 
+function V153ProbeWheel(int I,vector BodyCenterUU)
+{
+ local vector F,R,U,D,P,Q,Counts,Details;
+ local float L,Steer;
+ GetAxes(Rotation,F,R,U);
+ D=Normal(SuspensionAxisBody[I] >> Rotation);
+ L=LastWheelLengthUU[I];
+ if(L<0.5 && PrevWheelHadContact[I]==0)L=SuspensionRestUU[I];
+ P=BodyCenterUU+(SuspensionAttachmentUU[I] >> Rotation)+D*L;
+ if(I==0 || I==1)Steer=V14WheelSteer(I,EffectiveSteerRad());
+ F=F*Cos(Steer)+R*Sin(Steer);
+ Q=Core.V153WheelProbe(Self,P,F,U,WheelRadiusUU[I],WheelHalfWidthUU(I),Counts,Details,None);
+ V153Samples++;
+ if(Q.X<0){V153Bad++;return;}
+ V153Counts+=Counts;V153MoverContacts+=int(Details.X);
+ V153Unknown+=int(Details.Y);V153Tested+=int(Details.Z);
+ V153MeshCandidates+=int(Q.Y);V153TerrainCandidates+=int(Q.Z);
+ if(Q.X>0){V153Touched++;V153PeakUU=FMax(V153PeakUU,Q.X);}
+}
+// Deliberate arcade recovery, not collision detection. Pose is never
+// overwritten. Only finite, bounded velocity changes enter the normal solver.
+function bool V157SetVelocity(vector V,vector W)
+{
+ return Core.NativeSetRigidState(Core.OutPosX_m,Core.OutPosY_m,Core.OutPosZ_m,
+  V.X,V.Y,V.Z,Core.OutQuatW,Core.OutQuatX,Core.OutQuatY,Core.OutQuatZ,W.X,W.Y,W.Z);
+}
+function bool V157GroundNear(vector P,float ExtZ)
+{
+ local vector H,N;
+ local Actor A;
+ A=Trace(H,N,P-vect(0,0,1)*(ExtZ+32),P,True,vect(0,0,0),True,0,class'HB2WorldQuery'.static.VehicleTraceFlags(True));
+ return A!=None && A!=Self && N.Z>=0.45 && (A==Level || A.bStatic || A.IsA('Mover'));
+}
+function bool V157RoomAbove(vector P,vector X,vector Y,vector Z,float Rise)
+{
+ local vector H,N,E,Q;
+ local int I;
+ // Conservative upper envelope of hull rotation. No teleport even if
+ // this sparse clearance query misses an obstacle.
+ E.X=Abs(X.X)*ChassisHalfUU.X+Abs(Y.X)*ChassisHalfUU.Y+Abs(Z.X)*ChassisHalfUU.Z;
+ E.Y=Abs(X.Y)*ChassisHalfUU.X+Abs(Y.Y)*ChassisHalfUU.Y+Abs(Z.Y)*ChassisHalfUU.Z;
+ E.Z=Abs(X.Z)*ChassisHalfUU.X+Abs(Y.Z)*ChassisHalfUU.Y+Abs(Z.Z)*ChassisHalfUU.Z;
+ for(I=0;I<5;I++){
+  Q=P;
+  if(I==1)Q.X+=E.X*0.65;else if(I==2)Q.X-=E.X*0.65;
+  else if(I==3)Q.Y+=E.Y*0.65;else if(I==4)Q.Y-=E.Y*0.65;
+  Q.Z+=E.Z+3;
+  if(Trace(H,N,Q+vect(0,0,1)*Rise,Q,True,vect(0,0,0),True,0,class'HB2WorldQuery'.static.VehicleTraceFlags(True))!=None)return False;
+ }
+ return True;
+}
+function V157Finish(bool bOK)
+{
+ bV157Righting=False;V157StillSteps=0;V157RunSteps=0;V157Cooldown=240;
+ if(bOK)V157Success++;else V157Abort++;
+ Log("HB2_V157_FINISH body="$Self$" ok="$bOK$" attempts="$V157Attempts$" success="$V157Success$" abort="$V157Abort);
+}
+// Bounded per-body flight recorder. No traces or solver writes.
+function V158Begin()
+{
+ local int I;
+ bV158Sample=False;
+ if(!bV158Recorder || bArmorDestroyed || Core==None || (V158Events>=12 && V158Post==0))return;
+ if(CrushDriver==None && (ExternalSeat==None || ExternalSeat.Driver==None) && !bDriverActive && V158Post==0 && !bV158Manual){
+  V158Size=0;V158Head=0;V158Stall=0;return;
+ }
+ bV158Sample=True;V158Slot=V158Head;V158Seq++;
+ V158RowCount[V158Slot]=0;V158VolumeCount[V158Slot]=0;V159ImpulseCount[V158Slot]=0;V159LegacyCount[V158Slot]=0;V158WheelCount[V158Slot]=WheelCount;V158ActiveResult=vect(0,0,0);V158HullResult=vect(0,0,0);V158CCDResult=vect(0,0,0);
+ for(I=0;I<6;I++){V158StateLines[V158Slot*6+I]="";V158RawLength[I]=-1;}
+ V158GuardBefore=V134Applied;V158HullBefore=V154HullApplied;V158CCDBefore=V154CCDApplied;V158RightBefore=V157Attempts;
+ V158State(0);
+ if(V158VolumeLines.Size()!=1440)V158VolumeLines.SetSize(1440);
+ if(V159ImpulseLines.Size()!=2160)V159ImpulseLines.SetSize(2160);
+ if(V159LegacyLines.Size()!=960)V159LegacyLines.SetSize(960);
+ Core.V158RecordRows(True);
+}
+function V158State(int Phase)
+{
+ local int I;
+ if(!bV158Sample)return;
+ if(Phase==2){
+  V159LegacyCount[V158Slot]=Core.V159ReadLegacy(V158Data);
+  for(I=0;I<V159LegacyCount[V158Slot];I++)
+   V159LegacyLines[V158Slot*16+I]=" rowFeatureWarm="$V158Data[I*8]$" kMassLambda="$V158Data[I*8+1]$" vnTarget="$V158Data[I*8+2]$" j0="$V158Data[I*8+3]$" j1="$V158Data[I*8+4]$" tangentNs="$V158Data[I*8+5]$" impulseNs="$V158Data[I*8+6]$" pUU="$V158Data[I*8+7];
+ }
+ V158StateLines[V158Slot*6+Phase]=" phase="$Phase
+  $" p="$Core.OutPosX_m$","$Core.OutPosY_m$","$Core.OutPosZ_m
+  $" v="$Core.OutVelX_mps$","$Core.OutVelY_mps$","$Core.OutVelZ_mps
+  $" w="$Core.OutAngX_radps$","$Core.OutAngY_radps$","$Core.OutAngZ_radps
+  $" q="$Core.OutQuatW$","$Core.OutQuatX$","$Core.OutQuatY$","$Core.OutQuatZ;
+}
+function V158Contact(vector P,vector N,float Pen,Actor Hit,int Feature,float Mu)
+{
+ local int I;
+ if(!bV158Sample)return;
+ I=V158RowCount[V158Slot];if(I>=16)return;
+ V158Rows[V158Slot*16+I]=" row="$I$" feature="$Feature$" actor="$Hit$" pUU="$P$" n="$N$" penUU="$Pen$" mu="$Mu;
+ if(Hit==Level && HB2TestGame(Level.Game)!=None && HB2TestGame(Level.Game).bV160Unified)V158Rows[V158Slot*16+I]=V158Rows[V158Slot*16+I]$" faceAudit="$Core.V160Face(Self,P,N);
+ V158RowCount[V158Slot]++;
+}
+function V158DumpSlot(int S,int Event)
+{
+ local int I;
+ local string K;
+ K=" event="$Event$" "$V158Frame[S];
+ Log("HB2_FR_FRAME"$K);
+ // Frame and individual records share body and sequence, never a long combined line.
+ K=" event="$Event$" "$Left(V158Frame[S],InStr(V158Frame[S]," t="));
+ for(I=0;I<6;I++)if(V158StateLines[S*6+I]!="")Log("HB2_FR_STATE"$K$V158StateLines[S*6+I]);
+ for(I=0;I<V158WheelCount[S];I++)Log("HB2_FR_WHEEL"$K$V158WheelLines[S*6+I]);
+ for(I=0;I<V158RowCount[S];I++)Log("HB2_FR_CONTACT"$K$V158Rows[S*16+I]);
+ for(I=0;I<V158VolumeCount[S];I++)Log("HB2_FR_VOLUME"$K$V158VolumeLines[S*24+I]);
+ for(I=0;I<V159ImpulseCount[S];I++)Log("HB2_FR_IMPULSE"$K$V159ImpulseLines[S*36+I]);
+ for(I=0;I<V159LegacyCount[S];I++)Log("HB2_FR_LEGACY"$K$V159LegacyLines[S*16+I]);
+}
+function V158End()
+{
+ local int I,S,J,Reason;
+ local float Speed,Loss,OmegaJump;
+ local vector V,W;
+ if(!bV158Sample)return;
+ V158State(5);
+ V.X=Core.OutVelX_mps;V.Y=Core.OutVelY_mps;V.Z=Core.OutVelZ_mps;
+ W.X=Core.OutAngX_radps;W.Y=Core.OutAngY_radps;W.Z=Core.OutAngZ_radps;
+ Speed=VSize(V);Loss=VSize(P13VelPreM)-Speed;OmegaJump=VSize(W-P13OmegaPre);
+ if(Abs(LastGas)>0.45 && Speed<0.8 && (ContactCount>0 || WheelObstacleContactCount>0))V158Stall++;else V158Stall=0;
+ if(bV158Manual)Reason=Reason|1;
+ if(LastMaxPenUU>=3.0)Reason=Reason|2;
+ if((ContactCount>0 || WheelObstacleContactCount>0) && (Loss>0.6 || OmegaJump>0.65))Reason=Reason|4;
+ if(V158Stall==20)Reason=Reason|8;
+ if(V134Applied>V158GuardBefore || V154HullApplied>V158HullBefore || V154CCDApplied>V158CCDBefore)Reason=Reason|16;
+ if(V157Attempts>V158RightBefore)Reason=Reason|32;
+ if(V158ActiveResult.X>0 && (Loss>0.6 || OmegaJump>0.65))Reason=Reason|64;
+ V158Frame[V158Slot]="body="$Self$" seq="$V158Seq$" t="$Level.TimeSeconds$" step="$TotalStepCount$" dt="$FixedDt
+  $" gas="$LastGas$" steer="$LastSteer$" brake="$LastBrake$" appliedSteer="$LastEffectiveSteerRad
+  $" speed="$Speed$" loss="$Loss$" dOmega="$OmegaJump$" support="$WheelContactCount$" hull="$ContactCount$" wheelObstacle="$WheelObstacleContactCount
+  $" penUU="$LastMaxPenUU$" hit="$LastHitActor$" kind="$LastHitKind$" mode="$LastChassisContactMode
+  $" toi="$LastSweepHitTime$" point="$LastApplyPointUU$" normal="$LastContactNormal
+  $" guard="$(V134Applied-V158GuardBefore)$" hullFix="$(V154HullApplied-V158HullBefore)$" ccd="$(V154CCDApplied-V158CCDBefore)
+  $" righting="$bV157Righting$" reason="$Reason$" yawF="$LastFrontTireYawNm$" yawR="$LastRearTireYawNm$" active="$V158ActiveResult$" hullResult="$V158HullResult$" wheelCCD="$V158CCDResult$" pgs="$Core.V160Stats(4)$" energyJ="$Core.V160Stats(6)$" balanceJNsNms="$Core.V160Stats(7);
+ for(I=0;I<WheelCount;I++){
+  V158WheelLines[V158Slot*6+I]=" i="$I$" support="$PrevWheelHadContact[I]$" rawUU="$V158RawLength[I]
+   $" solvedUU="$LastWheelLengthUU[I]$" visualUU="$VisualWheelLengthUUAt(I)$" minUU="$V155HardMinUU(I)
+   $" actor="$LastWheelHitActor[I]$" src="$LastWheelContactSource[I]$" pick="$LastWheelProbePick[I]$" candidates="$LastWheelProbeCount[I]
+   $" pUU="$LastWheelHitUU[I]$" n="$LastWheelNormal[I]$" rate="$LastWheelCompressRateMps[I]
+   $" loadN="$WheelLoadAt(I)$" springN="$LastWheelSpringN[I]$" damperN="$LastWheelDamperN[I]
+   $" fx="$LastTireFx[I]$" fy="$LastTireFy[I]$" slip="$LastTireSlipAngleRad[I]$" vl="$LastTireVLong[I]$" vt="$LastTireVLat[I]$" muUse="$LastTireMuUtil[I];
+ }
+ V158Head=(V158Head+1)%60;V158Size=Min(60,V158Size+1);
+ if(V158Cooldown>0)V158Cooldown--;
+ if(V158Post>0){
+  V158DumpSlot(V158Slot,V158Events);V158Post--;
+  if(V158Post==0){Log("HB2_FR_END body="$Self$" event="$V158Events$" seq="$V158Seq);V158Cooldown=180;}
+ }else if(Reason!=0 && V158Events<12 && (V158Cooldown==0 || bV158Manual)){
+  V158Events++;
+  Log("HB2_FR_BEGIN body="$Self$" event="$V158Events$" trigger="$Reason$" seq="$V158Seq$" pre="$V158Size);
+  S=(V158Head+60-V158Size)%60;
+  for(J=0;J<V158Size;J++)V158DumpSlot((S+J)%60,V158Events);
+  V158Post=60;
+ }
+ Core.V158RecordRows(False);bV158Manual=False;bV158Sample=False;
+}
+function V157Assist(float DT)
+{
+ local vector P,V,W,X,Y,Z,Axis,Goal,D;
+ local rotator R;
+ local float U,ExtZ,Rate,Before,Reduce,Err;
+ local bool bOccupied,bRear,bFront;
+ if(V157Mask==0 || !bSuspensionEnabled || !ModernVehicleProfileActive() || bArmorDestroyed || Core==None)return;
+ R.Yaw=int(Core.OutYaw_rad*10430.3783505);R.Pitch=int(-Core.OutPitch_rad*10430.3783505);R.Roll=int(-Core.OutRoll_rad*10430.3783505);
+ GetAxes(R,X,Y,Z);
+ U=Z.Z;
+ P.X=Core.OutPosX_m*52.5;P.Y=Core.OutPosY_m*52.5;P.Z=Core.OutPosZ_m*52.5;
+ V.X=Core.OutVelX_mps;V.Y=Core.OutVelY_mps;V.Z=Core.OutVelZ_mps;
+ W.X=Core.OutAngX_radps;W.Y=Core.OutAngY_radps;W.Z=Core.OutAngZ_radps;
+ ExtZ=Abs(X.Z)*ChassisHalfUU.X+Abs(Y.Z)*ChassisHalfUU.Y+Abs(Z.Z)*ChassisHalfUU.Z;
+ bOccupied=(CrushDriver!=None || (ExternalSeat!=None && ExternalSeat.Driver!=None) || bDriverActive);
+ if(V157Cooldown>0)V157Cooldown--;
+ if(bV157Righting){
+  V157RunSteps++;
+  if(!bOccupied || V157RunSteps>120 || P.Z-V157StartZ>105){V157Finish(False);return;}
+  if(U>0.88){V157Finish(True);return;}
+  Axis=Z Cross vect(0,0,1);
+  if(VSize(Axis)<0.12)Axis=V157FlipAxis;else Axis=Normal(Axis);
+  // Damped angular-rate servo, preserves yaw rather than setting rotation.
+  Err=Atan(VSize(Z Cross vect(0,0,1))/FMax(0.001,Abs(U)));
+  if(U<0)Err=3.14159265-Err;
+  Goal=Axis*FMin(2.9,Err*3.0)+vect(0,0,1)*FClamp(W.Z,-0.5,0.5);
+  D=Goal-W;
+  if(VSize(D)>7.5*DT)D=Normal(D)*7.5*DT;
+  W+=D;
+  // Brief lift to clear the roof/side. No sustained flight or horizontal thrust.
+  if(V157RunSteps<=36 && U<0.7 && P.Z-V157StartZ<75){
+   if(V157RunSteps%6==1 && !V157RoomAbove(P,X,Y,Z,75)){V157Finish(False);return;}
+   V.Z=FMax(V.Z,FMin(2.8,V.Z+12.0*DT));
+  }
+  if(!V157SetVelocity(V,W))V157Finish(False);
+  return;
+ }
+ if((V157Mask&1)!=0 && V157Cooldown==0 && bOccupied && U<0.30 && VSize(V)<1.25 && VSize(W)<1.25){
+  // Floor proximity is checked only after a sustained slow, tipped state.
+  V157StillSteps++;
+  if(V157StillSteps>=60){
+   V157StillSteps=0;
+   if(V157GroundNear(P,ExtZ) && V157RoomAbove(P,X,Y,Z,90)){
+    V157FlipAxis=Normal(X);if(Abs(V157FlipAxis.Z)>0.8)V157FlipAxis=Normal(Y);
+    bV157Righting=True;V157RunSteps=0;V157StartZ=P.Z;V157Attempts++;
+    V.Z=FMax(V.Z,2.4);
+    if(!V157SetVelocity(V,W)){V157Finish(False);return;}
+    Log("HB2_V157_START body="$Self$" step="$TotalStepCount$" up="$U$" pos="$P);
+    return;
+   }
+   V157Cooldown=60;
+  }
+ }else V157StillSteps=0;
+ // Optional four-wheel pitch guard: attenuate newly generated nose-up angular velocity when
+ // rear wheels are loaded, front wheels unloaded, and the nose already rises.
+ // Do not touch uphill static pitch, free flight, landing or yaw.
+ if((V157Mask&2)==0 || WheelCount!=4 || UsesSplitBulldog() || ChassisProfile!="p15_vehicle" || !bOccupied || U<0.65 || X.Z<0.22 || Abs(LastGas)<0.15)return;
+ bRear=PrevWheelHadContact[2]!=0 && PrevWheelHadContact[3]!=0;
+ bFront=PrevWheelHadContact[0]!=0 || PrevWheelHadContact[1]!=0;
+ if(!bRear || bFront || WheelContactCount<2)return;
+ Rate=-(W Dot Y);Before=-(P13OmegaPre Dot Y);
+ if(Rate<1.10 || Rate-Before<0.12)return;
+ Reduce=FMin(0.28,FMin(Rate-0.8,(Rate-Before)*0.55));
+ if(Reduce<=0)return;
+ W+=Y*Reduce;
+ if(V157SetVelocity(V,W)){
+  V157PitchEvents++;V157PeakNose=FMax(V157PeakNose,Rate);
+  if(V157PitchEvents<=8 || V157PitchEvents%60==0)Log("HB2_V157_NOSE body="$Self$" before="$Rate$" after="$(Rate-Reduce)$" events="$V157PitchEvents);
+ }
+}
+function V154ActiveStep(float DT)
+{
+ local int I;
+ local float Steer;
+ local vector A,B;
+ if(!bV154Active || !bSuspensionEnabled || !ModernVehicleProfileActive() || bArmorDestroyed)return;
+ if(HB2TestGame(Level.Game)!=None){Core.V159Enable(HB2TestGame(Level.Game).bV159Topology);Core.V160Enable(HB2TestGame(Level.Game).bV160Unified);}
+ if((V154Mask&6)!=0)A=Core.V154HullStep(Self,(V154Mask&2)!=0 && TotalStepCount%6==0,(V154Mask&4)!=0);
+ if(bV158Sample)V158HullResult=A;if(A.X==1)V154HullApplied++;
+ if(A.X==2)V154CCDApplied++;if((V154Mask&1)==0)return;
+ V154Specs.SetSize(WheelCount);
+ V154Lengths.SetSize(WheelCount);V154SupportNormals.SetSize(WheelCount);
+ for(I=0;I<WheelCount;I++){
+  Steer=0;if(I<2)Steer=V14WheelSteer(I,LastEffectiveSteerRad);
+  V154Specs[I].X=WheelRadiusUU[I];V154Specs[I].Y=WheelHalfWidthUU(I);V154Specs[I].Z=Steer;
+  V154Lengths[I].X=LastWheelLengthUU[I];V154Lengths[I].Y=PrevWheelHadContact[I];V154Lengths[I].Z=0;if(V155ArchMode>0)V154Lengths[I].Z=V155HardMinUU(I);V154SupportNormals[I]=LastWheelNormal[I];
+ }
+ if((V154Mask&8)!=0){A=Core.V154WheelCCD(Self,DT,WheelCount,V154Specs,V154Lengths);if(bV158Sample)V158CCDResult=A;}
+ if(bV158Sample)Core.V158RecordRows(True);
+ B=Core.V154ActiveStep(Self,DT,WheelCount,V154Specs,V154Lengths,V154SupportNormals,V155ArchMode);
+ if(bV158Sample){
+  V158ActiveResult=B;
+  V158VolumeCount[V158Slot]=Core.V158ReadRows(V158Data);
+  for(I=0;I<V158VolumeCount[V158Slot];I++)
+   V158VolumeLines[V158Slot*24+I]=" row="$I$" pUU="$V158Data[I*4]$" n="$V158Data[I*4+1]$" wheelKindPrimitive="$V158Data[I*4+2]$" spherePenDepthUU="$V158Data[I*4+3];
+  V159ImpulseCount[V158Slot]=Core.V159ReadImpulses(V158Data);
+  for(I=0;I<V159ImpulseCount[V158Slot];I++)
+   V159ImpulseLines[V158Slot*36+I]=" rowWheelKind="$V158Data[I*8]$" kMassLambda="$V158Data[I*8+1]$" jvSplit="$V158Data[I*8+2]$" j0="$V158Data[I*8+3]$" j1="$V158Data[I*8+4]$" j2="$V158Data[I*8+5]$" j3="$V158Data[I*8+6]$" impulseNs="$V158Data[I*8+7]$" targetEnabledGap="$V158Data[V159ImpulseCount[V158Slot]*8+I];
+  Core.V158RecordRows(False);
+ }
+ if(B.X<0){V154Bad++;return;}
+ for(I=0;I<WheelCount;I++)LastWheelLengthUU[I]=V154Lengths[I].X;
+ V154PeakUU=FMax(V154PeakUU,B.Y);
+}
+function V154Report()
+{
+ local vector A,B,C,D,E,F,G;
+ if(!bV154Active)return;
+ A=Core.V154ActiveStats(0);B=Core.V154ActiveStats(1);C=Core.V154ActiveStats(2);D=Core.V154ActiveStats(3);E=Core.V154ActiveStats(4);F=Core.V154ActiveStats(5);G=Core.V154ActiveStats(6);
+ Log("HB2_V154_ACTIVE body="$Self$" steps="$TotalStepCount$" calls="$int(A.X)$" rows="$int(A.Y)$" impulses="$int(A.Z)$" split="$int(B.X)$" rejected="$int(B.Y)$" unknown="$int(B.Z)$" hull="$int(C.X)$" ccd="$int(C.Y)$" bad="$V154Bad$" peakUU="$V154PeakUU$" bvhBuilds="$int(D.X)$" bvhQueries="$int(D.Y)$" bvhCandidates="$int(D.Z)$" bvhFull="$int(E.X)$" wheelCCDChecks="$int(F.X)$" wheelCCDHits="$int(F.Y)$" wheelCCDUnknown="$int(F.Z));
+ if(HB2TestGame(Level.Game)!=None && HB2TestGame(Level.Game).bV159Topology)Log("HB2_V159_TOPOLOGY body="$Self$" smooth="$Core.V159Stats(0)$" sharpUnknown="$Core.V159Stats(1)$" weldRemove="$Core.V159Stats(2));
+ if(HB2TestGame(Level.Game)!=None && HB2TestGame(Level.Game).bV160Unified)Log("HB2_V160_GEOM body="$Self$" smooth="$Core.V160Stats(0)$" sharpUnknown="$Core.V160Stats(1)$" terrainMeshFaceUnknown="$Core.V160Stats(2)$" pgsCallsBadPeak="$Core.V160Stats(3)$" splitFace="$Core.V160Stats(5));
+ if(V155ArchMode>0)Log("HB2_V155_STOP body="$Self$" mode="$V155ArchMode$" steps="$TotalStepCount$" samples="$int(G.X)$" rows="$int(G.Y)$" maxBelowUU="$G.Z);
+}
+function V153Report()
+{
+ if(!bV153WheelShadow)return;
+ Log("HB2_V153_SHADOW body="$Self$" steps="$TotalStepCount$" samples="$V153Samples$" touched="$V153Touched$" bsp="$int(V153Counts.X)$" mesh="$int(V153Counts.Y)$" terrain="$int(V153Counts.Z)$" mover="$V153MoverContacts$" unknown="$V153Unknown$" tested="$V153Tested$" meshCandidates="$V153MeshCandidates$" terrainCandidates="$V153TerrainCandidates$" bad="$V153Bad$" peakUU="$V153PeakUU);
+}
 function GatherSuspensionHits(vector BodyCenterUU)
 {
 	local int i;
@@ -2135,15 +3124,15 @@ function GatherSuspensionHits(vector BodyCenterUU)
 	local string Transition;
 
 	Core.NativeClearSuspensionHits();
-	WheelContactCount = 0;
-	for (i = 0; i < 4; ++i)
+	WheelContactCount = 0;KWI3PredictCount=0;KWI3GeomMoverCount=0;
+	for (i = 0; i < WheelCount; ++i)
 	{
 		bWasSupported = PrevWheelHadContact[i] == 1;
 		PreviousHit = LastWheelHitUU[i];
 		PreviousLengthUU = LastWheelLengthUU[i];
 		bIsSupported = QueryWheelContact(i, BodyCenterUU);
-		if (bIsSupported)
-			WheelContactCount++;
+  if(bV153WheelShadow && (TotalStepCount+1)%6==0)V153ProbeWheel(i,BodyCenterUU);
+		if (bIsSupported){WheelContactCount++;if(Mover(LastWheelHitActor[i])!=None)KWI3GeomMoverCount++;}
 		if (bWasSupported != bIsSupported && bDiagnosticLog
 			&& WheelContactTransitionLogCount < 400
 			&& Level.TimeSeconds >= NextWheelContactTransitionLogTime[i])
@@ -2173,17 +3162,33 @@ function GatherSuspensionHits(vector BodyCenterUU)
 				$" prevPenUU="$LastMaxPenUU);
 		}
 	}
-	if (WheelContactCount == 3)
+	if (WheelContactCount == WheelCount-1)
 		SuspensionThreeContactStepCount++;
-	if (WheelContactCount < 4)
+	if (WheelContactCount < WheelCount)
 		SuspensionContactLossStepCount++;
 }
 
+function V137RecordJounce()
+{
+ local int I;
+ local float Overtravel;
+ if(!bV13Diagnostic || !bV137VisualTravel || ChassisProfile!="p15_vehicle")return;
+ for(I=0;I<WheelCount;I++)
+ {
+  if(PrevWheelHadContact[I]!=1)continue;
+  Overtravel=SuspensionMinUU[I]-LastWheelLengthUU[I];
+  if(Overtravel<=0.01)continue;
+  V137OvertravelSamples++;
+  V137PeakOvertravelUU=FMax(V137PeakOvertravelUU,Overtravel);
+  V137PeakBumpLoadN=FMax(V137PeakBumpLoadN,WheelLoadAt(I));
+ }
+ if(TotalStepCount%60==0)Log("HB2_V137_JOUNCE body="$Self$" step="$TotalStepCount$" samples="$V137OvertravelSamples$" peakOvertravelUU="$V137PeakOvertravelUU$" peakLoadN="$V137PeakBumpLoadN);
+}
 function CaptureWheelForceTelemetry()
 {
 	local int i;
 	local float BelowMinM;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		LastWheelSpringN[i] = WheelSpringNAt(i);
 		LastWheelDamperN[i] = WheelDamperNAt(i);
@@ -2226,7 +3231,7 @@ function string ClassifyRideCause()
 	MaxAbsSpring = 0;
 	DlRateGap = 0;
 	Worst = 0;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		AbsDL = Abs(LastWheelLengthDeltaUU[i]);
 		Spread = LastWheelProbeMaxL[i] - LastWheelProbeMinL[i];
@@ -2269,7 +3274,7 @@ function LogRideIfNeeded()
 {
 	local int i;
 	local HB2TestGame G;
-	local vector ComUU, J;
+	local vector ComUU, J, QuatInv, WBody, TBody;
 	local float KeLin, KeAng, Ixx, Iyy, Izz;
 
 	G = HB2TestGame(Level.Game);
@@ -2294,9 +3299,11 @@ function LogRideIfNeeded()
 	Ixx = BoxInertiaKgM2(0);
 	Iyy = BoxInertiaKgM2(1);
 	Izz = BoxInertiaKgM2(2);
-	KeAng = 0.5 * (Ixx * P13OmegaPost.X * P13OmegaPost.X
-		+ Iyy * P13OmegaPost.Y * P13OmegaPost.Y
-		+ Izz * P13OmegaPost.Z * P13OmegaPost.Z);
+	// Rotate world omega into body coordinates using the native unit quaternion.
+	QuatInv.X=-Core.OutQuatX; QuatInv.Y=-Core.OutQuatY; QuatInv.Z=-Core.OutQuatZ;
+	TBody=2*(QuatInv Cross P13OmegaPost);
+	WBody=P13OmegaPost+Core.OutQuatW*TBody+(QuatInv Cross TBody);
+	KeAng=0.5*(Ixx*WBody.X*WBody.X+Iyy*WBody.Y*WBody.Y+Izz*WBody.Z*WBody.Z);
 	LastKeJ = KeLin + KeAng;
 	LastRideCause = ClassifyRideCause();
 	if (Abs(LastVertAccelMps2) >= Abs(MaxVertAccelMps2))
@@ -2327,7 +3334,7 @@ function LogRideIfNeeded()
 		$" chassisSkip="$LastChassisSkipCount
 		$" penUU="$LastMaxPenUU$" Jn="$LastChassisJnN
 		$" cause="$LastRideCause);
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		Log("HB2_P24 W tag="$LastRideTag$" step="$TotalStepCount$" i="$i
 			$" probe="$LastWheelProbePick[i]$" nCand="$LastWheelProbeCount[i]
@@ -2349,7 +3356,7 @@ function LogWheelContactIfNeeded()
 	G = HB2TestGame(Level.Game);
 	if (!bLogWheelContact && (G == None || !G.bP23))
 		return;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		if (!bLogWheelContact && Abs(LastWheelLengthDeltaUU[i]) < 6.0)
 			continue;
@@ -2379,7 +3386,7 @@ function bool ChassisGroundOwnedByWheels(
 		return False;
 	N = Normal(HitNorm);
 	Matches = 0;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		if (PrevWheelHadContact[i] != 1 || LastWheelHitActor[i] != Hit
 			|| VSize(LastWheelNormal[i]) < 0.5)
@@ -2410,7 +3417,7 @@ function bool ChassisFallbackNormalOwnedByWheels(Actor Hit, vector HitNorm)
 		return False;
 	N = Normal(HitNorm);
 	Matches = 0;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 		if (PrevWheelHadContact[i] == 1 && LastWheelHitActor[i] == Hit
 			&& VSize(LastWheelNormal[i]) > 0.5
 			&& (Normal(LastWheelNormal[i]) Dot N) >= 0.98)
@@ -2480,32 +3487,133 @@ function float MeshPointDepthUU(vector Center, vector Point, vector N)
 		FarT=FMin(FarT,Hi);
 		if(NearT>FarT) return 0.0;
 	}
-	// A small allowance handles a point just through the top of the OBB
+	// Clip against lower nose/tail chamfers measured from all 1545 Bulldog mesh vertices.
+    // These limits enclose the rendered mesh with a small margin; the legacy cube is unchanged.
+    if(ChassisProfile=="p15_vehicle")
+    {
+        for(Axis=0;Axis<6;Axis++)
+        {
+            if(Axis<3){Origin=P.X; Along=D.X;}else{Origin=-P.X; Along=-D.X;}
+            if(Axis%3==0){Origin-=0.5*P.Z;Along-=0.5*D.Z;HalfSize=125.0;}
+            else if(Axis%3==1){Origin-=P.Z;Along-=D.Z;HalfSize=139.0;if(Axis>=3)HalfSize=134.0;}
+            else{Origin-=2.0*P.Z;Along-=2.0*D.Z;HalfSize=172.0;if(Axis>=3)HalfSize=157.0;}
+            if(Abs(Along)<0.0001){if(Origin>HalfSize)return 0.0;continue;}
+            Hi=(HalfSize-Origin)/Along;
+            if(Along>0.0)FarT=FMin(FarT,Hi);else NearT=FMax(NearT,Hi);
+            if(NearT>FarT)return 0.0;
+        }
+    }
+    // A small allowance handles a point just through the top of the OBB
 	// after a fast drop. Distant terrain above the body is not support.
 	if(FarT < -6.0) return 0.0;
 	return FMax(0.0,-NearT);
 }
 
+function bool V9ClipPlane(vector P, vector D, vector PlaneN, float Bound, out float NearT, out float FarT)
+{
+    local float A,B,T;
+    A=D Dot PlaneN; B=Bound-(P Dot PlaneN);
+    if(Abs(A)<0.0001) return B>=0;
+    T=B/A;
+    if(A>0) FarT=FMin(FarT,T); else NearT=FMax(NearT,T);
+    return NearT<=FarT;
+}
+// Three overlapping lower convex sections. Support constants measured from
+// all clipped triangles of the original Bulldog vertex mesh, margin 1.5 UU.
+// Upper and lateral limits intentionally retain the legacy physics proxy.
+function float V9CompoundDepthUU(vector Center, vector Point, vector N)
+{
+    local vector P,D;
+    local float NearT,FarT,Lo,Hi,Best;
+    local int Part,K; local float Entry[3],ExitT[3]; local int Valid[3]; local bool Inside;
+    P=(Point-Center) << Rotation;
+    D=N << Rotation;
+    for(Part=0;Part<3;Part++)
+    {
+        if(Part==0){Lo=-118;Hi=-55;}
+        else if(Part==1){Lo=-65;Hi=45;}
+        else{Lo=35;Hi=118;}
+        NearT=-100000; FarT=100000;
+        if(!V9ClipPlane(P,D,vect(1,0,0),Hi,NearT,FarT)) continue;
+        if(!V9ClipPlane(P,D,vect(-1,0,0),-Lo,NearT,FarT)) continue;
+        if(!V9ClipPlane(P,D,vect(0,1,0),ChassisHalfUU.Y,NearT,FarT)) continue;
+        if(!V9ClipPlane(P,D,vect(0,-1,0),ChassisHalfUU.Y,NearT,FarT)) continue;
+        if(!V9ClipPlane(P,D,vect(0,0,1),ChassisHalfUU.Z,NearT,FarT)) continue;
+        if(!V9ClipPlane(P,D,vect(0,0,-1),ChassisHalfUU.Z,NearT,FarT)) continue;
+        if(Part==0)
+        {
+            if(!V9ClipPlane(P,D,vect(-1,-1,-1),182,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(-1,0,-1),134,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(-1,1,-1),182,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(0,-1,-1),85,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(0,0,-1),32,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(0,1,-1),85,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(1,-1,-1),16,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(1,0,-1),-31,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(1,1,-1),16,NearT,FarT)) continue;
+        }
+        else if(Part==1)
+        {
+            if(!V9ClipPlane(P,D,vect(-1,-1,-1),144,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(-1,0,-1),94,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(-1,1,-1),144,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(0,-1,-1),89,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(0,0,-1),29,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(0,1,-1),89,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(1,-1,-1),112,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(1,0,-1),65,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(1,1,-1),112,NearT,FarT)) continue;
+        }
+        else
+        {
+            if(!V9ClipPlane(P,D,vect(-1,-1,-1),33,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(-1,0,-1),-10,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(-1,1,-1),33,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(0,-1,-1),89,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(0,0,-1),36,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(0,1,-1),89,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(1,-1,-1),178,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(1,0,-1),139,NearT,FarT)) continue;
+            if(!V9ClipPlane(P,D,vect(1,1,-1),178,NearT,FarT)) continue;
+        }
+        Valid[Part]=1; Entry[Part]=NearT; ExitT[Part]=FarT; if(NearT<=0 && FarT>=0){Inside=True; Best=FMax(Best,-NearT); }
+    }
+    if(!Inside) return 0; for(K=0;K<3;K++) for(Part=0;Part<3;Part++) if(Valid[Part]==1 && ExitT[Part]>=-Best && Entry[Part]<=0) Best=FMax(Best,-Entry[Part]); return FMax(0,Best);
+}
+
+
+
 function int AddMeshBellyContacts(vector Center, vector CentralPoint,
 	vector CentralNormal, Actor ExpectedHit)
 {
 	local vector A,B,C,D,Mid,Sample,P,N,Down,Proxy;
-	local vector Points[9], Normals[9];
-	local float Depths[9], Dist, Depth, Best, SupportLoad, SkidScale;
-	local int I,J,Pick,Added,BaseId;
-	local Actor Hit;
+	local vector Points[16], Normals[16];
+	local float Depths[16], Dist, Depth, Best, SupportLoad, SkidScale;
+	local int I,J,Pick,Added,BaseId,ProbeCount,Row,Col;
+	local Actor Hit; local bool bCompound;
 
 	Down=vect(0,0,-1);
+    bCompound=!UsesSplitBulldog() && WheelCount==4 && ChassisProfile=="p15_vehicle" && (ExpectedHit.IsA('StaticMeshActor') || ExpectedHit.bIsStaticMesh);
+    ProbeCount=9; if(bCompound) ProbeCount=16;
 	Proxy=ChassisAABBProxyUU();
 	class'HB2WorldQuery'.static.OBBFaceCorners(Center,ChassisHalfUU,Rotation,
 		CentralNormal,A,B,C,D);
 	Mid=(A+B+C+D)*0.25;
-	for(I=0;I<9;I++)
+	for(I=0;I<ProbeCount;I++)
 	{
 		if(I==0){P=CentralPoint; N=CentralNormal;}
 		else
 		{
-			if(I==1) Sample=A;
+			if(bCompound)
+            {
+                Row=(I-1)/3; Col=I-1-3*Row; Sample.X=-100.0+Row*50.0;
+                Sample.Y=(Col-1)*42.0;
+                Sample.Z=-24.0;
+                Sample=Center+(Sample >> Rotation);
+            }
+            else
+            {
+if(I==1) Sample=A;
 			else if(I==2) Sample=B;
 			else if(I==3) Sample=C;
 			else if(I==4) Sample=D;
@@ -2514,7 +3622,8 @@ function int AddMeshBellyContacts(vector Center, vector CentralPoint,
 			else if(I==7) Sample=(D+C)*0.5;
 			else Sample=(C+A)*0.5;
 			Sample=Mid+(Sample-Mid)*0.88;
-			Sample.Z=Center.Z+Proxy.Z+8.0;
+			}
+            Sample.Z=Center.Z+Proxy.Z+8.0;
 			if(!class'HB2WorldQuery'.static.GroundQuery(Self,Sample,Down,
 				2.0*Proxy.Z+16.0,True,P,N,Dist,Hit))
 				continue;
@@ -2522,10 +3631,13 @@ function int AddMeshBellyContacts(vector Center, vector CentralPoint,
 				continue;
 			N=Normal(N);
 		}
-		if(N.Z<0.50) continue;
-		Depth=MeshPointDepthUU(Center,P,N);
+		if(N.Z<0.50 && (!ExpectedHit.IsA('TerrainInfo') || N.Z<0.05)) continue;
+		if(bCompound)
+            Depth=V9CompoundDepthUU(Center,P,N);
+        else 
+            Depth=MeshPointDepthUU(Center,P,N);
 		if(Depth<0.10) continue;
-		if(ChassisGroundOwnedByWheels(ExpectedHit,P,N,-Depth)) continue;
+		if((!ExpectedHit.IsA('TerrainInfo') || Depth<2.0) && ChassisGroundOwnedByWheels(ExpectedHit,P,N,-Depth)) continue;
 		Points[I]=P;
 		Normals[I]=N;
 		Depths[I]=Depth;
@@ -2533,7 +3645,7 @@ function int AddMeshBellyContacts(vector Center, vector CentralPoint,
 	SkidScale=1;
 	if(bMeshBellySkidFriction)
 	{
-		for(I=0;I<4;I++) SupportLoad+=WheelLoadAt(I);
+		for(I=0;I < WheelCount;I++) SupportLoad+=WheelLoadAt(I);
 		// When the wheels carry weight, the belly rubs like a skid plate.
 		// Normal impulses still prevent penetration and landings stay solid.
 		SkidScale=1.0-0.82*FClamp(SupportLoad/FMax(1.0,MassKg*9.81),0.0,1.0);
@@ -2542,14 +3654,17 @@ function int AddMeshBellyContacts(vector Center, vector CentralPoint,
 	for(J=0;J<3 && ContactCount<16;J++)
 	{
 		Pick=-1; Best=0;
-		for(I=0;I<9;I++)
+		for(I=0;I<ProbeCount;I++)
 			if(Depths[I]>Best){Pick=I; Best=Depths[I];}
 		if(Pick<0) break;
 		P=Points[Pick];
 		N=Normals[Pick];
-		for(I=0;I<9;I++)
+		for(I=0;I<ProbeCount;I++)
 			if(VSize(Points[I]-P)<16.0) Depths[I]=0;
-		AddPointContact(P,N,Best,0.0,ExpectedHit,BaseId+Pick*10,SkidScale);
+		if ((ExpectedHit.IsA('StaticMeshActor') || ExpectedHit.bIsStaticMesh) && WheelContactCount>=2 && SupportLoad>MassKg*9.81*0.25 && Abs(LastGas)>0.2 && VSize(Velocity)<150 && Best<3.0 && N.Z>=0.50 && ((vect(0,0,1) >> Rotation).Z)>0.55)
+            AddPointContact(P,N,Best,0.0,ExpectedHit,BaseId+Pick*10,FMin(SkidScale,0.035));
+        else
+            AddPointContact(P,N,Best,0.0,ExpectedHit,BaseId+Pick*10,SkidScale);
 		LastSurfacePointUU=P;
 		LastContactRUU=P-Center;
 		LastRxNLenUU=VSize(LastContactRUU Cross N);
@@ -2565,6 +3680,76 @@ function int AddMeshBellyContacts(vector Center, vector CentralPoint,
 }
 
 
+function bool VerifySupportedEdgeSweep(Actor Target, vector Prev, vector Next, vector BroadNormal, out vector P, out vector N)
+{
+    local vector A,B,C,D,S,H,HN,Travel;
+    local Actor Hit;
+    local float U,V,Dist,Best,Len;
+    local int I,J;
+    Travel=Next-Prev;
+    Len=VSize(Travel);
+    if(Len<0.001) return False;
+    class'HB2WorldQuery'.static.OBBFaceCorners(Prev,ChassisHalfUU,Rotation,BroadNormal,A,B,C,D);
+    Best=999999;
+    for(I=0;I<3;I++) for(J=0;J<3;J++)
+    {
+        U=float(I)*0.5; V=float(J)*0.5;
+        S=A*(1-U)*(1-V)+B*U*(1-V)+C*(1-U)*V+D*U*V;
+        if(!class'HB2WorldQuery'.static.GroundQuery(Self,S-Normal(Travel)*2.0,Normal(Travel),Len+4.0,True,H,HN,Dist,Hit)) continue;
+        if(Hit!=Target || VSize(HN)<0.5 || (Normal(HN) Dot Normal(Travel))>=-0.05 || Dist>=Best) continue;
+        Best=Dist; P=H; N=Normal(HN);
+    }
+    return Best<999999;
+}
+
+function bool HasSupportedEdge(Actor Target)
+{
+    local int I,Count;
+    if(Target==None || !bSuspensionEnabled || WheelContactCount<2) return False;
+    if(Target!=Level && !Target.IsA('StaticMeshActor') && !Target.bIsStaticMesh) return False;
+    for(I=0;I < WheelCount;I++)
+        if(PrevWheelHadContact[I]==1 && LastWheelHitActor[I]==Target && LastWheelNormal[I].Z>0.5) Count++;
+    return Count>=2;
+}
+function VerifyBSPCrossing(vector PrevUU,vector ProposedUU)
+{
+ local int I;
+ local vector Offset,A,B,P,N,BestP,BestN,BestEnd,Delta;
+ local Actor Hit;
+ local float T,BestT,Depth;
+ if(!bV101BSPGuard || ContactCount>0) return;
+ Delta=ProposedUU-PrevUU;
+ if(VSize(Delta)<0.5) return;
+ BestT=2.0;
+ for(I=0;I<9;I++)
+ {
+  Offset=vect(0,0,0);
+  if(I<8)
+  {
+   Offset=ChassisHalfUU;
+   if((I&1)==0) Offset.X=-Offset.X;
+   if((I&2)==0) Offset.Y=-Offset.Y;
+   if((I&4)==0) Offset.Z=-Offset.Z;
+   Offset=Offset >> Rotation;
+  }
+  A=PrevUU+Offset; B=ProposedUU+Offset;
+  if(!class'HB2WorldQuery'.static.SweepExtent(Self,A,B,vect(0,0,0),False,P,N,T,Hit)) continue;
+  if(Hit!=Level || T<0.0001 || T>=BestT || T>=0.999 || VSize(N)<0.5) continue;
+  N=Normal(N);
+  if((Delta dot N)>=-0.1) continue;
+  // V10a.1 targets the confirmed steep BSP wall path, not rolling floor contacts.
+  if(Abs(N.Z)>=0.5) continue;
+  BestT=T; BestP=P; BestN=N; BestEnd=B;
+ }
+ if(BestT<1.0)
+ {
+  Depth=FClamp((BestP-BestEnd) dot BestN,0.0,12.0);
+  AddPointContact(BestP,BestN,Depth,0.0,Level,1900);
+  LastChassisContactMode="bsp_swept_point";
+  V101GuardHits++;
+  if(V101GuardHits<=8) Log("HB2_V101_CCD hit="$BestP$" n="$BestN$" toi="$BestT$" depth="$Depth);
+ }
+}
 function GatherContactsV2(vector PrevUU, vector ProposedUU)
 {
 	local vector HitLoc, HitNorm, Extent, Start, End, Down;
@@ -2593,7 +3778,7 @@ function GatherContactsV2(vector PrevUU, vector ProposedUU)
 
 	// Sweep first. A vertical probe at the *end* of a 1/60 step can steal the
 	// wall manifold after the AABB TOI and sample corners in a tunneled pose
-	// (P1.3c: 2000 UU/s face_1, |ÄŽâ€°| 0Ă˘â€ â€™13.53, fid=101). Contacts belong at TOI.
+	// (P1.3c: 2000 UU/s face_1, |???????????| 0???????????????????13.53, fid=101). Contacts belong at TOI.
 	bHit = class'HB2WorldQuery'.static.SweepExtent(
 		Self, PrevUU, ProposedUU, Extent, True,
 		HitLoc, HitNorm, HitTime, Hit);
@@ -2633,8 +3818,10 @@ function GatherContactsV2(vector PrevUU, vector ProposedUU)
 				ContactRestitution = 0.0;
 			else
 				ContactRestitution = Restitution;
-			Added = AddVerifiedPlaneContacts(
-				ProposedUU, LastSurfacePointUU, HitNorm, ContactRestitution, Hit, False);
+			if (HitNorm.Z>=0.50 && (Hit.IsA('TerrainInfo') || (ChassisProfile=="p15_vehicle" && (Hit.IsA('StaticMeshActor') || Hit.bIsStaticMesh))))
+                Added=AddMeshBellyContacts(ProposedUU,LastSurfacePointUU,HitNorm,Hit);
+            else
+                Added = AddVerifiedPlaneContacts(ProposedUU, LastSurfacePointUU, HitNorm, ContactRestitution, Hit, False);
 			if (Added == 0)
 				ChassisFootprintRejectCount++;
 			else
@@ -2661,11 +3848,57 @@ function GatherContactsV2(vector PrevUU, vector ProposedUU)
 		{
 			// Diagnostic fallback: normal impulse at COM, zero penetration and no
 			// invented moment arm. This geometry path remains NOT_IMPLEMENTED.
-			if (ChassisFallbackNormalOwnedByWheels(Hit, HitNorm))
+			if (Hit.IsA('TerrainInfo') && !TerrainInfo(Hit).bIsCeiling)
+            {
+                Start=ProposedUU+vect(0,0,1)*(ProxyAABB.Z+8.0);
+                if (class'HB2WorldQuery'.static.GroundQuery(Self,Start,vect(0,0,-1),2.0*ProxyAABB.Z+16.0,True,ContactPoint,SurfaceNorm,OffsetUU,GroundHit)
+                    && GroundHit==Hit && SurfaceNorm.Z>=0.05)
+                {
+                    Added=AddMeshBellyContacts(ProposedUU,ContactPoint,Normal(SurfaceNorm),Hit);
+                    bGroundAdded=(Added>0);
+                    GroundNorm=Normal(SurfaceNorm);
+                }
+                if (!bGroundAdded) ChassisFootprintRejectCount++;
+            }
+            else if (bSuspensionEnabled && WheelContactCount>0 && HitNorm.Z>=0.34
+                && (Hit==Level || Hit.IsA('StaticMeshActor') || Hit.bIsStaticMesh))
+            {
+                // A ground-like broadphase normal is not a contact point.
+                // Reconstruct belly contacts on the actual finite surfaces.
+                Start=ProposedUU+vect(0,0,1)*(ProxyAABB.Z+8.0);
+                ContactPoint=ProposedUU+vect(0,0,1000);
+                SurfaceNorm=vect(0,0,1);
+                if(class'HB2WorldQuery'.static.GroundQuery(Self,Start,vect(0,0,-1),2.0*ProxyAABB.Z+16.0,True,GroundPoint,GroundNorm,OffsetUU,GroundHit)
+                    && GroundHit==Hit && GroundNorm.Z>=0.34)
+                {
+                    ContactPoint=GroundPoint; SurfaceNorm=Normal(GroundNorm);
+                }
+                Added=AddMeshBellyContacts(ProposedUU,ContactPoint,SurfaceNorm,Hit);
+                bGroundAdded=(Added>0);
+                GroundHit=Hit; GroundNorm=SurfaceNorm;
+                if(!bGroundAdded) ChassisFootprintRejectCount++;
+            }
+            else if (HasSupportedEdge(Hit))
+            {
+                if(VerifySupportedEdgeSweep(Hit,PrevUU,ProposedUU,HitNorm,ContactPoint,SurfaceNorm))
+                {
+                    if(!ChassisGroundOwnedByWheels(Hit,ContactPoint,SurfaceNorm,-MeshPointDepthUU(ProposedUU,ContactPoint,SurfaceNorm)))
+                    {
+                        PenUU=FMin(12.0,MeshPointDepthUU(ProposedUU,ContactPoint,SurfaceNorm));
+                        AddPointContact(ContactPoint,SurfaceNorm,PenUU,0.0,Hit,900+ContactFeatureId(Hit,False));
+                        LastChassisContactMode="edge_verified";
+                        GroundHit=Hit; GroundNorm=SurfaceNorm; bGroundAdded=True;
+                    }
+                    else LastChassisSkipCount++;
+                }
+                else ChassisFootprintRejectCount++;
+            }
+            else if (ChassisFallbackNormalOwnedByWheels(Hit, HitNorm))
 				LastChassisSkipCount++;
 			else
 			{
 			FallbackPointContactCount++;
+   if(Hit==Level)V132AuditFallback(ProposedUU,HitNorm);
 			LastSurfacePointUU = HitLoc;
 			LastContactRUU = vect(0,0,0);
 			LastRxNLenUU = 0;
@@ -2692,7 +3925,7 @@ function GatherContactsV2(vector PrevUU, vector ProposedUU)
 	{
 		HitNorm = Normal(HitNorm);
 		bDuplicate = bGroundAdded && Hit == GroundHit
-			&& (HitNorm Dot GroundNorm) > 0.98;
+			&& ((HitNorm Dot GroundNorm) > 0.98 || (LastChassisContactMode=="mesh_belly" && (Hit.IsA('StaticMeshActor') || Hit.bIsStaticMesh)));
 		if (bDuplicate)
 		{
 			DuplicateContactCount++;
@@ -2706,22 +3939,27 @@ function GatherContactsV2(vector PrevUU, vector ProposedUU)
 			{
 				if (ChassisGroundOwnedByWheels(Hit, HitLoc, HitNorm, SeparationUU))
 					LastChassisSkipCount++;
-				else if (bSampleMeshBelly && (Hit.IsA('StaticMeshActor') || Hit.bIsStaticMesh))
+				else if (Hit.IsA('TerrainInfo') || (Hit==Level && bSuspensionEnabled && WheelContactCount>0) || (bSampleMeshBelly && (Hit.IsA('StaticMeshActor') || Hit.bIsStaticMesh)))
 					Added=AddMeshBellyContacts(ProposedUU,HitLoc,HitNorm,Hit);
 				else if (HitNorm.Z >= 0.90
 					&& !(bVerifyMeshFootprints && (Hit.IsA('StaticMeshActor') || Hit.bIsStaticMesh)))
 				{
 					PenUU = FMax(0.0, -SeparationUU);
 					ContactPoint = class'HB2WorldQuery'.static.ProjectOnPlane(ProposedUU, HitLoc, HitNorm);
-					LastSurfacePointUU = HitLoc;
+					if(bV111LocalBSPDepth && bSuspensionEnabled && Hit==Level)
+                    PenUU=V111PlaneDepth(ProposedUU,ContactPoint,HitNorm,PenUU);
+                LastSurfacePointUU = HitLoc;
 					LastContactRUU = ContactPoint - ProposedUU;
 					LastRxNLenUU = VSize(LastContactRUU Cross HitNorm);
 					LastChassisContactMode = "plane_com";
-					AddPointContact(ContactPoint, HitNorm, PenUU, 0.0, Hit,
+					if(!(bV111LocalBSPDepth && bSuspensionEnabled && Hit==Level) || PenUU>0.01)
+                    {
+                    AddPointContact(ContactPoint, HitNorm, PenUU, 0.0, Hit,
 						ContactFeatureId(Hit, True));
 					Added = 1;
 					LastManifoldAdded = 1;
 					LastFeatureBase = ContactFeatureId(Hit, True);
+                    }
 				}
 				else
 					Added = AddVerifiedPlaneContacts(ProposedUU, HitLoc, HitNorm, 0.0, Hit, True);
@@ -2736,7 +3974,8 @@ function GatherContactsV2(vector PrevUU, vector ProposedUU)
 	}
 	// Native Core3D consumes obstacle contacts in the same fixed substep
 	// as the suspension and chassis, without changing the tyre force model.
-	GatherWheelObstacleContacts(ProposedUU);
+	if(!V171Enabled())GatherWheelObstacleContacts(ProposedUU);
+ if(LastSweepHitTime<0.999 || WheelContactCount<WheelCount) VerifyBSPCrossing(PrevUU,ProposedUU);
 }
 
 
@@ -2753,7 +3992,7 @@ function GatherWheelObstacleContacts(vector ProposedUU)
 	local Actor FaceActor;
 	local float FaceDistance;
 	local float RadiusUU, LengthUU, DistUU, PenUU, BestPenUU;
-	local float SteerRad, Cs, Ss;
+	local float SteerRad, Cs, Ss, ObstacleMu;
 	local Actor Hit, BestHit;
 	local int i, p, BestProbe;
 
@@ -2767,11 +4006,11 @@ function GatherWheelObstacleContacts(vector ProposedUU)
 		|| ChassisProfile != "p15_vehicle" || Core == None)
 		return;
 	GetAxes(Rotation, Fwd, Right, Up);
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		SteerRad = 0;
 		if (i < 2)
-			SteerRad = EffectiveSteerRad();
+			SteerRad = V14WheelSteer(i,EffectiveSteerRad());
 		Cs = Cos(SteerRad);
 		Ss = Sin(SteerRad);
 		Travel = Fwd * Cs + Right * Ss;
@@ -2819,14 +4058,14 @@ function GatherWheelObstacleContacts(vector ProposedUU)
 				Self, WheelCenter, Dir, RadiusUU, True,
 				HitLoc, HitNorm, DistUU, Hit))
 				continue;
-			if (Hit == None || !(Hit.IsA('StaticMeshActor') || Hit.bIsStaticMesh))
+			if (Hit == None || !(Hit.IsA('StaticMeshActor') || Hit.bIsStaticMesh || (bV112BSPWheelObstacle && Hit==Level)))
 				continue;
 			if (VSize(HitNorm) < 0.5 || DistUU < 0.1)
 				continue;
 			HitNorm = Normal(HitNorm);
 			// Upward-facing ground is handled by suspension tyre rays.
 			// Obstacle surfaces must genuinely oppose wheel travel.
-			if ((HitNorm Dot Travel) > -0.15 || HitNorm.Z > 0.90)
+			if ((HitNorm Dot Travel) > -0.15 || HitNorm.Z > 0.90 || (Hit==Level && Abs(HitNorm.Z)>0.35))
 				continue;
 			if ((HitNorm Dot Normal(WheelCenter - HitLoc)) < 0.40)
 				continue;
@@ -2844,6 +4083,11 @@ function GatherWheelObstacleContacts(vector ProposedUU)
 				&& Abs((LastWheelHitUU[i] - HitLoc) Dot HitNorm) <= 2.0)
 				continue;
 			PenUU = RadiusUU - DistUU;
+            if(Hit==Level)
+            {
+                // Normal depth of the radial sample, not the ray length.
+                PenUU=FMin(6.0,PenUU*FMax(0.0,HitNorm Dot Normal(WheelCenter-HitLoc)));
+            }
 			if (PenUU <= 0.10)
 				continue;
 			WheelObstacleProbeHitTotal++;
@@ -2863,15 +4107,18 @@ function GatherWheelObstacleContacts(vector ProposedUU)
 		if (ContactCount + WheelObstacleContactCount >= 16)
 			break;
 		ContactM = class'HB2WorldQuery'.static.UUToMVec(BestPoint);
-		SurfaceVelM = ContactSurfaceVelocityMps(BestHit);
+		SurfaceVelM = ContactSurfaceVelocityMps(BestHit,BestPoint);
+        ObstacleMu=FClamp(TireMu,0.0,1.0);
+        if(BestHit==Level){ObstacleMu=0.15;V112WallContacts++;}
 		Core.NativeAddContactAtPoint(
 			ContactM.X, ContactM.Y, ContactM.Z,
 			BestNorm.X, BestNorm.Y, BestNorm.Z,
 			class'HB2WorldQuery'.static.UUToM(BestPenUU),
-			0.0, FClamp(TireMu, 0.0, 1.0),
+			0.0, ObstacleMu,
 			SurfaceVelM.X, SurfaceVelM.Y, SurfaceVelM.Z,
 			4000 + i * 100 + ContactFeatureId(BestHit, False));
-		WheelObstacleContactCount++;
+		if(bV158Sample)V158Contact(BestPoint,BestNorm,BestPenUU,BestHit,4000+i*100+ContactFeatureId(BestHit,False),ObstacleMu);
+ WheelObstacleContactCount++;
 		WheelObstacleContactTotal++;
 		if (bDiagnosticLog && Level.TimeSeconds >= NextWheelObstacleEventLogTime)
 		{
@@ -2899,7 +4146,9 @@ function float WheelStatusAt(int i)
 	if (i == 0) return Core.OutWheel0Status;
 	if (i == 1) return Core.OutWheel1Status;
 	if (i == 2) return Core.OutWheel2Status;
-	return Core.OutWheel3Status;
+	if (i == 3) return Core.OutWheel3Status;
+ if (i == 4) return Core.OutWheel4Status;
+ return Core.OutWheel5Status;
 }
 
 function float WheelLoadAt(int i)
@@ -2907,14 +4156,16 @@ function float WheelLoadAt(int i)
 	if (i == 0) return Core.OutWheel0NormalLoad_N;
 	if (i == 1) return Core.OutWheel1NormalLoad_N;
 	if (i == 2) return Core.OutWheel2NormalLoad_N;
-	return Core.OutWheel3NormalLoad_N;
+	if (i == 3) return Core.OutWheel3NormalLoad_N;
+ if (i == 4) return Core.OutWheel4NormalLoad_N;
+ return Core.OutWheel5NormalLoad_N;
 }
 
 function bool WheelTireActive(int i)
 {
 	if (!bSuspensionEnabled)
 		return False;
-	if (i < 0 || i > 3)
+	if (i < 0 || i >= WheelCount)
 		return False;
 	if (VSize(LastWheelNormal[i]) < 0.5)
 		return False;
@@ -2957,29 +4208,141 @@ function vector SteerLongDir(vector Fwd, vector Nrm, float SteerRad)
 	return Normal(LongDir * Cos(SteerRad) + Lat * Sin(SteerRad));
 }
 
+function float V179RoadLimit()
+{
+    if(WheelCount==6)return FMin(MaxRoadSpeedMps,7.777778);
+    return FMin(MaxRoadSpeedMps,8.888889);
+}
+function float V184SteerSupportFactor(float Speed)
+{
+ local int I;
+ local float MinNZ,MinLoad,SumLoad,L,R,Transfer,Support;
+ if(WheelContactCount!=WheelCount || ContactCount>0 || WheelCount<4)return 0;
+ MinNZ=1;MinLoad=1000000000;
+ for(I=0;I<WheelCount;I++){
+  if(PrevWheelHadContact[I]!=1)return 0;
+  MinNZ=FMin(MinNZ,LastWheelNormal[I].Z);
+  Support=WheelLoadAt(I);
+  MinLoad=FMin(MinLoad,Support);SumLoad+=Support;
+  if((I&1)==0)L+=Support;else R+=Support;
+ }
+ if(SumLoad<MassKg*6.0)return 0;
+ Transfer=Abs(L-R)/FMax(1,SumLoad);
+ return FClamp((Abs(Speed)-4.5)/2.0,0,1)
+  *FClamp((MinNZ-0.98)/0.015,0,1)
+  *FClamp((0.16-Abs(Core.OutPitch_rad))/0.10,0,1)
+  *FClamp((0.16-Abs(Core.OutRoll_rad))/0.10,0,1)
+  *FClamp((0.65-Transfer)/0.15,0,1)
+  *FClamp((MinLoad*WheelCount/SumLoad-0.08)/0.12,0,1);
+}
+function bool V185Enabled()
+{ return V171Enabled() && HB2TestGame(Level.Game)!=None && HB2TestGame(Level.Game).bV185Steer; }
+function float V185TargetSupport()
+{
+ local int I,Count;
+ local float SumLoad,L,R,MinDot,Load,Transfer;
+ local vector Avg,N;
+ if(ContactCount>0 || LastMaxPenUU>2.0 || WheelCount<4)return 0;
+ for(I=0;I<WheelCount;I++)
+ {
+  Load=FMax(0,WheelLoadAt(I));SumLoad+=Load;
+  if((I&1)==0)L+=Load;else R+=Load;
+  if(PrevWheelHadContact[I]==1 && VSize(LastWheelNormal[I])>0.5){Count++;Avg+=Normal(LastWheelNormal[I]);}
+ }
+ if(Count<WheelCount-1 || SumLoad<MassKg*5.5 || VSize(Avg)<1)return 0;
+ Avg=Normal(Avg);MinDot=1;
+ for(I=0;I<WheelCount;I++)if(PrevWheelHadContact[I]==1 && VSize(LastWheelNormal[I])>0.5)
+ {N=Normal(LastWheelNormal[I]);MinDot=FMin(MinDot,N Dot Avg);}
+ Transfer=Abs(L-R)/FMax(1,SumLoad);
+ return FClamp((float(Count)/float(WheelCount)-0.65)/0.35,0,1)
+  *FClamp((MinDot-0.94)/0.045,0,1)
+  *FClamp((Avg.Z-0.80)/0.17,0,1)
+  *FClamp((0.25-Abs(Core.OutPitch_rad))/0.13,0,1)
+  *FClamp((0.22-Abs(Core.OutRoll_rad))/0.12,0,1)
+  *FClamp((0.72-Transfer)/0.20,0,1);
+}
 function float ModernSteerLimitRad(float Speed)
 {
-	local float WheelbaseM, CornerAccel, TanMax, AccelRatio;
+	local float WheelbaseM, CornerAccel, TanMax, AccelRatio, Gain,LockAngle;
 	if (MaxCorneringAccelMps2 <= 0.0)
 		return MaxSteerRad;
 	WheelbaseM = class'HB2WorldQuery'.static.UUToM(
 		Abs(SuspensionAttachmentUU[0].X - SuspensionAttachmentUU[2].X));
 	if (WheelbaseM <= 0.01)
 		return MaxSteerRad;
-	CornerAccel = MaxCorneringAccelMps2;
+ if(V171Enabled() && Core!=None)
+ {
+  if(WheelCount==6)WheelbaseM=class'HB2WorldQuery'.static.UUToM(Abs(SuspensionAttachmentUU[0].X-0.5*(SuspensionAttachmentUU[2].X+SuspensionAttachmentUU[4].X)));
+  LockAngle=MaxSteerRad+0.12*FClamp((3.5-Abs(Speed))/3.0,0,1);
+  // Native C curvature envelope, independent of engine torque.
+  CornerAccel=HB2TestGame(Level.Game).V184CornerAccel; if(HB2TestGame(Level.Game).bV184Adaptive)CornerAccel=2.7+(CornerAccel-2.7)*V184SteerSupportFactor(Speed);
+  if(V185Enabled()) {CornerAccel=2.7+(4.2-2.7)*V185Support;if(WheelCount==6)CornerAccel=2.7+(3.8-2.7)*V185Support;if(!HB2TestGame(Level.Game).bV187Adaptive || WheelCount==6)CornerAccel+=HB2TestGame(Level.Game).V187CornerBoost*V185Support;}
+  return Core.NativeV125Steer(Speed,WheelbaseM,LockAngle,CornerAccel,CornerAccel,1.0);
+ }
+	 if(bV137Steer && Core!=None && ModernVehicleProfileActive())
+ {
+  Gain=1.06;if(WheelCount==4)Gain=1.03;
+  return Core.NativeV125Steer(Speed,WheelbaseM,MaxSteerRad,MaxCorneringAccelMps2,HighSpeedCorneringAccelMps2,Gain);
+ }
+ if(bV125SteerEnvelope && Core!=None && ModernVehicleProfileActive())
+ {
+  Gain=1.25;if(WheelCount==6)Gain=1.12;
+  return Core.NativeV125Steer(Speed,WheelbaseM,MaxSteerRad,MaxCorneringAccelMps2,HighSpeedCorneringAccelMps2,Gain);
+ }
+ CornerAccel = MaxCorneringAccelMps2;
 	if (HighSpeedCorneringAccelMps2 > CornerAccel)
 		CornerAccel += (HighSpeedCorneringAccelMps2 - CornerAccel)
 			* FClamp((Speed * 3.6 - 25.0) / 19.0, 0.0, 1.0);
-	TanMax = Sin(MaxSteerRad) / Cos(MaxSteerRad);
+	LockAngle=MaxSteerRad;
+ if(bV144LowLock && ModernVehicleProfileActive())LockAngle+=0.16*FClamp((4.5-Abs(Speed))/3.0,0,1);
+ TanMax = Sin(LockAngle) / Cos(LockAngle);
 	AccelRatio = Speed*Speed * TanMax / (CornerAccel * WheelbaseM);
 	return Atan(TanMax / Sqrt(1.0 + AccelRatio*AccelRatio));
 }
 
-function float EffectiveSteerRad()
+simulated function float V14WheelSteer(int I,float Center)
+{
+ local float Base,Lateral,T,Den;
+ if(!bV14Ackermann || ChassisProfile!="p15_vehicle" || I>=2)return Center;
+ Base=Abs(SuspensionAttachmentUU[0].X-SuspensionAttachmentUU[2].X);
+ if(WheelCount==6)Base=Abs(SuspensionAttachmentUU[0].X-0.5*(SuspensionAttachmentUU[2].X+SuspensionAttachmentUU[4].X));
+ Lateral=SuspensionAttachmentUU[I].Y;
+ if(Base<=0.01)return Center;
+ if(Core!=None)return Core.V14Ack(Center,Base,Lateral,0.65);
+ T=Sin(Center)/Cos(Center);
+ Den=FClamp(1-Lateral*T/Base,0.2,2);
+ return Center+0.65*(Atan(T/Den)-Center);
+}
+simulated function float EffectiveSteerRad()
+{
+ if(Role!=ROLE_Authority)return NetRenderedSteer;
+ if(bV143Steering)return V143AppliedSteer;
+ return V143TargetSteer();
+}
+function V143UpdateSteering(float DT)
+{
+ local float Target,Rate,Speed,Limit;
+ if(!bV143Steering)return;
+ if(V185Enabled()){Target=V185TargetSupport();if(Target<=0)V185Support=0;else V185Support+=FClamp(Target-V185Support,-8*DT,4*DT);}
+ Target=V143TargetSteer();
+ Speed=Sqrt(Core.OutVelX_mps*Core.OutVelX_mps+Core.OutVelY_mps*Core.OutVelY_mps);
+ Rate=2.8;if(WheelCount==4)Rate+=5.0*FClamp((Speed-2.0)/5.0,0,1);
+ if(Abs(Target)<Abs(V143AppliedSteer)||Target*V143AppliedSteer<0)Rate=FMax(4.2,Rate);
+ V143AppliedSteer+=FClamp(Target-V143AppliedSteer,-Rate*DT,Rate*DT);
+ // Always obey the current speed safety envelope.
+ if(Core!=None && ModernVehicleProfileActive())
+ {
+  Speed=Sqrt(Core.OutVelX_mps*Core.OutVelX_mps+Core.OutVelY_mps*Core.OutVelY_mps);
+  Limit=ModernSteerLimitRad(Speed);
+  V143AppliedSteer=FClamp(V143AppliedSteer,-Limit,Limit);
+ }
+}
+simulated function float V143TargetSteer()
 {
 	local vector Vel, Fwd, Right, Up;
 	local float Demand, Want, Speed, WheelbaseM, Limit;
-	Demand = FClamp(LastSteer, -1.0, 1.0);
+	if(Role!=ROLE_Authority)return NetRenderedSteer;
+ Demand = FClamp(LastSteer, -1.0, 1.0);
 	Want = Demand * MaxSteerRad;
 	if (Core == None || Abs(Want) < 0.001 || MaxCorneringAccelMps2 <= 0)
 		return Want;
@@ -3007,6 +4370,8 @@ function float TireSlipAngleRad(float VLong, float VLat)
 {
 	if (Abs(VLong) < 0.05 && Abs(VLat) < 0.0001)
 		return 0;
+	if (ModernVehicleProfileActive())
+		return Atan(VLat / Sqrt(VLong*VLong + 2.25));
 	return Atan(VLat / FMax(Abs(VLong), 0.05));
 }
 
@@ -3048,7 +4413,7 @@ function float EffectiveMassAtPoint(vector PointM, vector Dir)
 function TrackTireForceChange(int i, float ForceMagN)
 {
 	local float DeltaN;
-	if (i < 0 || i > 3)
+	if (i < 0 || i >= WheelCount)
 		return;
 	DeltaN = Abs(ForceMagN - PrevTireForceMagN[i]);
 	if (DeltaN > MaxTireForceDeltaN[i])
@@ -3058,7 +4423,7 @@ function TrackTireForceChange(int i, float ForceMagN)
 
 function TrackTireRecontact(int i, float ForceMagN)
 {
-	if (i < 0 || i > 3)
+	if (i < 0 || i >= WheelCount)
 		return;
 	if (PrevTireForceActive[i] == 0 && ForceMagN > MaxTireRecontactForceN[i])
 		MaxTireRecontactForceN[i] = ForceMagN;
@@ -3068,7 +4433,7 @@ function TrackTireRecontact(int i, float ForceMagN)
 function ResetTireForceChangeTelemetry()
 {
 	local int i;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		PrevTireForceMagN[i] = Sqrt(LastTireFx[i] * LastTireFx[i]
 			+ LastTireFy[i] * LastTireFy[i]);
@@ -3088,7 +4453,7 @@ function ClearTireTelemetry()
 	LastTireMaxMuUtil = 0;
 	LastFrontTireYawNm = 0;
 	LastRearTireYawNm = 0;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		LastTireN[i] = 0;
 		LastTireVLong[i] = 0;
@@ -3167,7 +4532,7 @@ function LogTireTelemetry()
 {
 	local int i;
 	RefreshBodyMotionTelemetry();
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 		Log("HB2_TIRE t="$Level.TimeSeconds$" i="$i
 			$" contact="$WheelTireActive(i)$" status="$WheelStatusAt(i)
 			$" N="$LastTireN[i]$" vLong="$LastTireVLong[i]$" vLat="$LastTireVLat[i]
@@ -3187,7 +4552,7 @@ function LogTireTelemetry()
 		$" yawRate="$LastYawRateRadps$" omegaZ="$Core.OutAngZ_radps
 		$" driveA="$LastDesiredDriveAccelMps2
 		$" chassisPenUU="$LastMaxPenUU$" chassisMode="$LastChassisContactMode
-		$" impulseFail="$LastTireImpulseFail);
+		$" retarderA="$LastRetarderAccel$" retarderJ="$LastRetarderImpulseNs$" impulseFail="$LastTireImpulseFail);
 }
 
 function ApplyOneWheelTire(int i, float DT, float LoadSum, bool bUseTireSnapshot,
@@ -3197,6 +4562,8 @@ function ApplyOneWheelTire(int i, float DT, float LoadSum, bool bUseTireSnapshot
 	local float N, SteerRad, VLong, VLat, Fx, Fy, Cap, Mag, Scale, Sgn, MaxF, EffMass, LongCap;
 	local string Src;
 	local bool bLevelRestHold;
+	local float SharedLimit, RadiusM, TireK, WheelSlipMps, InvSlipMass, UpAlign;
+ local float RetarderFx, BeforeRetarderFx, RetarderCap, PreviousFx, Priority; local vector ForceCap;
 
 	LastTireSource[i] = "none";
 	if (!WheelTireActive(i) || DT <= 0 || LoadSum <= 0)
@@ -3205,6 +4572,9 @@ function ApplyOneWheelTire(int i, float DT, float LoadSum, bool bUseTireSnapshot
 		TireContactBlend[i] = FClamp(TireContactBlend[i] + DT / TireContactRiseTime, 0.0, 1.0);
 	else
 		TireContactBlend[i] = 1.0;
+	SharedLimit = 1.0;
+	if (bUseTireSnapshot)
+		SharedLimit = 0.9 / float(Max(1, LastCoastGroundWheels));
 	N = WheelLoadAt(i) * TireContactBlend[i];
 	LastTireN[i] = N;
 	Nrm = Normal(LastWheelNormal[i]);
@@ -3213,10 +4583,10 @@ function ApplyOneWheelTire(int i, float DT, float LoadSum, bool bUseTireSnapshot
 	if (i == 0 || i == 1)
 	{
 		if (bUseTireSnapshot)
-			SteerRad = SnapshotSteer;
+			SteerRad = V14WheelSteer(i,SnapshotSteer);
 		else
-			SteerRad = EffectiveSteerRad();
-		LastEffectiveSteerRad = SteerRad;
+			SteerRad = V14WheelSteer(i,EffectiveSteerRad());
+		if(bUseTireSnapshot)LastEffectiveSteerRad=SnapshotSteer;else LastEffectiveSteerRad=EffectiveSteerRad();
 	}
 	LongDir = SteerLongDir(Fwd, Nrm, SteerRad);
 	if (VSize(LongDir) < 0.05)
@@ -3230,7 +4600,7 @@ function ApplyOneWheelTire(int i, float DT, float LoadSum, bool bUseTireSnapshot
 		Vrel = TireVelMps + (TireOmega Cross (PointM - TireComM));
 	else
 		Vrel = PointVelocityMps(PointM);
-	Vrel -= ContactSurfaceVelocityMps(LastWheelHitActor[i]);
+	Vrel -= ContactSurfaceVelocityMps(LastWheelHitActor[i],LastWheelHitUU[i]);
 	Vrel = Vrel - Nrm * (Vrel Dot Nrm);
 	VLong = Vrel Dot LongDir;
 	VLat = Vrel Dot LatDir;
@@ -3268,9 +4638,16 @@ function ApplyOneWheelTire(int i, float DT, float LoadSum, bool bUseTireSnapshot
 		{
 			// Powered longitudinal force comes from actual wheel-to-ground
 			// speed difference. Airborne wheels have no ground hit/force.
-			Fx = FClamp((WheelOmegaRadps[i]
-				* class'HB2WorldQuery'.static.UUToM(WheelRadiusUU[i]) - VLong)
-				* WheelSlipStiffnessNspm, -TireMu * N, TireMu * N);
+			RadiusM = class'HB2WorldQuery'.static.UUToM(WheelRadiusUU[i]);
+            WheelSlipMps = WheelOmegaRadps[i]*RadiusM - VLong;
+            // Load-scaled longitudinal slip stiffness with implicit relaxation.
+            // Account for wheel inertia and chassis effective mass in one step.
+            TireK = 8.0*N / FMax(1.5,FMax(Abs(VLong),Abs(WheelOmegaRadps[i]*RadiusM)));
+            EffMass = EffectiveMassAtPoint(PointM,LongDir);
+            InvSlipMass = RadiusM*RadiusM/FMax(1.0,WheelInertiaKgM2);
+            if(EffMass>0.01) InvSlipMass += 1.0/EffMass;
+            TireK /= 1.0 + TireK*DT*InvSlipMass;
+            Fx = FClamp(WheelSlipMps*TireK,-TireMu*N,TireMu*N);
 			LastDriveMaxWheelSlipMps = FMax(LastDriveMaxWheelSlipMps,
 				Abs(WheelOmegaRadps[i]
 				* class'HB2WorldQuery'.static.UUToM(WheelRadiusUU[i]) - VLong));
@@ -3289,6 +4666,12 @@ function ApplyOneWheelTire(int i, float DT, float LoadSum, bool bUseTireSnapshot
 		}
 	}
 	Fy = -TireLateralSlipCoeff * N * LastTireSlipAngleRad[i];
+ if(bV14Relaxation && ModernVehicleProfileActive())
+ {
+  V14Slip[i]=Core.V14Relax(V14Slip[i],LastTireSlipAngleRad[i],VLong,DT);
+  Fy=-TireLateralSlipCoeff*N*V14Slip[i];
+ }
+ else V14Slip[i]=0;
 	// At zero driver demand, a fully supported near-level vehicle may
 	// settle into static tyre friction instead of slowly integrating tiny
 	// per-substep contact jitter for hours. This applies contact impulses
@@ -3301,8 +4684,8 @@ function ApplyOneWheelTire(int i, float DT, float LoadSum, bool bUseTireSnapshot
 		&& Abs(Core.OutAngZ_radps) < 0.04;
 	if (bLevelRestHold)
 	{
-		Fx = -EffectiveMassAtPoint(PointM, LongDir) * VLong * 0.95 / DT;
-		Fy = -EffectiveMassAtPoint(PointM, LatDir) * VLat * 0.95 / DT;
+		Fx = -EffectiveMassAtPoint(PointM, LongDir) * VLong * 0.95 * SharedLimit / DT;
+		Fy = -EffectiveMassAtPoint(PointM, LatDir) * VLat * 0.95 * SharedLimit / DT;
 	}
 	Cap = TireMu * N;
 	if (Cap < 0)
@@ -3311,14 +4694,20 @@ function ApplyOneWheelTire(int i, float DT, float LoadSum, bool bUseTireSnapshot
 	if (Sgn != 0 && Fx * VLong < 0 && Abs(VLong) > 0)
 	{
 		EffMass = EffectiveMassAtPoint(PointM, LongDir);
-		MaxF = 0.99 * EffMass * Abs(VLong) / DT;
-		if (Abs(Fx) > MaxF)
-			Fx = -Sgn * MaxF;
+		MaxF = 0.99 * SharedLimit * EffMass * Abs(VLong) / DT;
+        if(bV125ActiveDrive && ModernTorqueDriveActive())
+        {
+            PreviousFx=Fx;
+            Fx=Core.NativeV125LongForce(Fx,VLong,LastGas,LastBrake,MaxF);
+            if(Abs(PreviousFx)>MaxF+0.01 && Abs(Fx)>MaxF+0.01)V125DriveReleased++;
+        }
+        else if (Abs(Fx) > MaxF)
+            Fx = -Sgn * MaxF;
 	}
 	if (Fy * VLat < 0 && Abs(VLat) > 0)
 	{
 		EffMass = EffectiveMassAtPoint(PointM, LatDir);
-		MaxF = 0.99 * EffMass * Abs(VLat) / DT;
+		MaxF = 0.99 * SharedLimit * EffMass * Abs(VLat) / DT;
 		if (Abs(Fy) > MaxF)
 		{
 			if (VLat > 0)
@@ -3327,7 +4716,16 @@ function ApplyOneWheelTire(int i, float DT, float LoadSum, bool bUseTireSnapshot
 				Fy = MaxF;
 		}
 	}
-	if (i >= 2 && ModernTorqueDriveActive() && Fx * VLong > 0.0 && Cap > 0.0)
+	if (bLevelRestHold && Nrm.Z > 0.9999)
+    {
+        UpAlign=Up Dot Nrm;
+        if(UpAlign>0.9)
+        {
+            Fx -= (Up Dot LongDir)*N/UpAlign;
+            Fy -= (Up Dot LatDir)*N/UpAlign;
+        }
+    }
+    if (i >= 2 && ModernTorqueDriveActive() && Fx * VLong > 0.0 && Cap > 0.0)
 	{
 		// Rear drive yields to lateral grip under power. Preserve the full
 		// friction circle and let the model's braking path handle braking.
@@ -3335,8 +4733,21 @@ function ApplyOneWheelTire(int i, float DT, float LoadSum, bool bUseTireSnapshot
 		LongCap = Sqrt(FMax(0.0, Cap*Cap - Fy*Fy));
 		Fx = FClamp(Fx, -LongCap, LongCap);
 	}
-	Mag = Sqrt(Fx * Fx + Fy * Fy);
-	Src = "coast";
+
+    // V10a: traction-limited contact retarder. Preserve lateral grip.
+    if (LastRetarderAccel > 0 && N > 0 && Cap > 0
+        && Abs(VLong) > 0.1 && VLong * RetarderForwardSpeed > 0)
+    {
+        BeforeRetarderFx=Fx;
+        LongCap=Sqrt(FMax(0.0,Cap*Cap-FMin(Abs(Fy),Cap)*FMin(Abs(Fy),Cap)));
+        RetarderCap=FMin(LongCap,0.99*SharedLimit*EffectiveMassAtPoint(PointM,LongDir)*Abs(VLong)/DT);
+        MaxF=FMin(RetarderCap,MassKg*LastRetarderAccel*N/LoadSum);
+        if(VLong>0) Fx=FMin(Fx,-MaxF);
+        else Fx=FMax(Fx,MaxF);
+        RetarderFx=Fx-BeforeRetarderFx;
+    }
+ Mag = Sqrt(Fx * Fx + Fy * Fy);
+ Src = "coast";
 	if (Abs(LastGas) > 0.05)
 		Src = "drive";
 	else if (LastBrake > 0.1)
@@ -3345,21 +4756,38 @@ function ApplyOneWheelTire(int i, float DT, float LoadSum, bool bUseTireSnapshot
 		Src = "level_rest_hold";
 	if (Cap > 0 && Mag > Cap)
 	{
-		Scale = Cap / Mag;
-		Fx = Fx * Scale;
-		Fy = Fy * Scale;
-		Mag = Cap;
+        if((bV125FrontGrip || bV144FrontGrip) && ModernTorqueDriveActive() && i<2
+            && Fx*LastGas>0 && Abs(LastGas)>0.05 && LastBrake<0.1
+            && Abs(RetarderFx)<0.01 && Abs(SteerRad)>0.01)
+        {
+            Priority=FClamp((Abs(VLong)-2.0)/4.0,0.0,1.0)*FClamp(Abs(LastSteer),0.0,1.0);
+            if(bV144FrontGrip && !bV125FrontGrip)Priority*=0.35;
+            ForceCap.X=Fx;ForceCap.Y=Fy;ForceCap.Z=Cap;
+            ForceCap=Core.NativeV125Friction(ForceCap,Priority);
+            Fx=ForceCap.X;Fy=ForceCap.Y;
+            Mag=Sqrt(Fx*Fx+Fy*Fy);
+            if(Priority>0.001)V125FrontPrioritized++;
+        }
+        else
+        {
+            Scale = Cap / Mag;
+            Fx = Fx * Scale;
+            RetarderFx=RetarderFx*Scale;
+            Fy = Fy * Scale;
+            Mag = Cap;
+        }
 		Src = "friction_circle";
 	}
 	if (ModernTorqueDriveActive() && Abs(LastGas) > 0.05)
 	{
 		// Reaction torque is only needed for a powered/engaged wheel.
 		// Neutral uses passive rolling speed and cannot self-propel.
-		WheelOmegaRadps[i] -= Fx
+		WheelOmegaRadps[i] -= (Fx-RetarderFx)
 			* class'HB2WorldQuery'.static.UUToM(WheelRadiusUU[i])
 			* DT / FMax(1.0, WheelInertiaKgM2);
 	}
-	LastTireFx[i] = Fx;
+	if(Abs(RetarderFx)>0.01) Src="retarder";
+ LastTireFx[i] = Fx;
 	LastTireFy[i] = Fy;
 	if (Cap > 0)
 		LastTireMuUtil[i] = Mag / Cap;
@@ -3379,7 +4807,8 @@ function ApplyOneWheelTire(int i, float DT, float LoadSum, bool bUseTireSnapshot
 		LastTireImpulseFail++;
 		return;
 	}
-	if (bMeasureTireYaw)
+	LastRetarderImpulseNs += Abs(RetarderFx)*DT;
+ if (bMeasureTireYaw)
 	{
 		ComM = class'HB2WorldQuery'.static.UUToMVec(Location);
 		YawTorque = (PointM - ComM) Cross (J / DT);
@@ -3405,11 +4834,13 @@ function ApplyTireForces(float DT)
 	local int i, GroundN;
 	local float LoadSum, VtMag, SnapshotSteer;
 	local vector Vel, Nrm, Vt, TireComM, TireVelMps, TireOmega;
+ local float RoadLimit,Approach,Grade; local vector RoadDir,GroundNormal;
 	local bool bUseTireSnapshot;
 
 	ClearTireTelemetry();
 	LastDriveMaxWheelSlipMps = 0;
 	UpdateTorque4WD(DT);
+ LastRetarderAccel=0; LastRetarderImpulseNs=0; RetarderForwardSpeed=0; V143GradeAccel=0;V143RetarderTarget=0;
 	LastRollImpulseNs = 0;
 	LastEngineImpulseNs = 0;
 	LastBrakeImpulseNs = 0;
@@ -3421,11 +4852,12 @@ function ApplyTireForces(float DT)
 	GroundN = 0;
 	LoadSum = 0;
 	Nrm = vect(0,0,0);
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		if (!WheelTireActive(i))
 		{
 			TireContactBlend[i] = 0;
+            V14Slip[i]=0;
 			TrackTireForceChange(i, 0);
 			PrevTireForceActive[i] = 0;
 			continue;
@@ -3437,7 +4869,7 @@ function ApplyTireForces(float DT)
 	LastLoadSumN = LoadSum;
 	LastCoastGroundWheels = GroundN;
 	// Always refresh body motion from Core3D, including airborne frames where
-	// no tire forces run Ă˘â‚¬â€ť otherwise HB2_TIRE_SUM keeps stale bodyLat/yawRate.
+	// no tire forces run ?????????????????? otherwise HB2_TIRE_SUM keeps stale bodyLat/yawRate.
 	RefreshBodyMotionTelemetry();
 	if (GroundN <= 0 || LoadSum <= 0)
 	{
@@ -3445,7 +4877,30 @@ function ApplyTireForces(float DT)
 		LastDesiredDriveAccelMps2 = DesiredDriveAccelMps2();
 		return;
 	}
-	// All four tyres act over the same substep. Sample the same chassis
+	    if(bRetarderEnabled && ModernTorqueDriveActive())
+    {
+        Vel.X=Core.OutVelX_mps; Vel.Y=Core.OutVelY_mps; Vel.Z=Core.OutVelZ_mps;
+        RetarderForwardSpeed=Vel Dot Vector(Rotation);
+        RoadLimit=MaxRoadSpeedMps;
+        if(RetarderForwardSpeed>RoadLimit+RetarderDeadbandMps)
+            LastRetarderAccel=FClamp((RetarderForwardSpeed-RoadLimit-RetarderDeadbandMps)*RetarderGain,0,RetarderMaxDecelMps2);
+        V143GradeAccel=0;V143RetarderTarget=LastRetarderAccel;
+        if(bV143Downhill && GroundN>=2 && VSize(Nrm)>0.5)
+        {
+         GroundNormal=Normal(Nrm);
+         RoadDir=Normal(vector(Rotation)-GroundNormal*(vector(Rotation) Dot GroundNormal));
+         Grade=CoreGravityMps2 Dot RoadDir;
+         if(Grade>0.15 && GroundNormal.Z>0.5 && RetarderForwardSpeed>RoadLimit-0.65)
+         {
+          Approach=FClamp((RetarderForwardSpeed-RoadLimit+0.65)/0.8,0,1);
+          // Grade feed-forward only near the road limit, still traction-limited.
+          V143GradeAccel=Grade;
+          LastRetarderAccel=FClamp(LastRetarderAccel+Grade*Approach,0,RetarderMaxDecelMps2);
+          V143RetarderTarget=LastRetarderAccel;
+         }
+        }
+    }
+ // All four tyres act over the same substep. Sample the same chassis
 	// motion before applying any tyre impulse so index order cannot bias slip.
 	bUseTireSnapshot = ModernVehicleProfileActive();
 	if (bUseTireSnapshot)
@@ -3459,7 +4914,7 @@ function ApplyTireForces(float DT)
 		TireOmega.Z = Core.OutAngZ_radps;
 		SnapshotSteer = EffectiveSteerRad();
 	}
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 		ApplyOneWheelTire(i, DT, LoadSum, bUseTireSnapshot,
 			TireComM, TireVelMps, TireOmega, SnapshotSteer);
 	Vel.X = Core.OutVelX_mps;
@@ -3545,7 +5000,7 @@ function ApplyLongitudinalForces(float DT)
 	N = vect(0,0,0);
 	if (bSuspensionEnabled)
 	{
-		for (i = 0; i < 4; ++i)
+		for (i = 0; i < WheelCount; ++i)
 		{
 			if (VSize(LastWheelNormal[i]) < 0.5)
 				continue;
@@ -3809,7 +5264,7 @@ function LogLandingTrace(float TireD, float AntiRollD)
 	local int i;
 	GetAxes(Rotation, Fwd, Right, Up);
 	Ixx=FMax(1.0,BoxInertiaKgM2(0));
-	for(i=0;i<4;i++)
+	for(i=0;i < WheelCount;i++)
 	{
 		AxisUp=Normal(-(SuspensionAxisBody[i] >> Rotation));
 		Align=AxisUp Dot Normal(LastWheelNormal[i]);
@@ -3835,16 +5290,277 @@ function LogLandingTrace(float TireD, float AntiRollD)
 		$" residual="$(TotalD-TireD-AntiRollD-SuspensionD)$" velZ="$Core.OutVelZ_mps);
 }
 
+function V114DampLanding(vector BeforeVel,bool bWasAirborne)
+{
+ local vector N,V,P,J;
+ local float Incoming,Outgoing,Limit;
+ if(!bV114LandingDamping || !bWasAirborne || ContactCount<=0 || LastHitActor!=Level)return;
+ N=Normal(LastContactNormal);
+ if(N.Z<0.65 || BeforeVel.Z>-2.5)return;
+ Incoming=-(BeforeVel Dot N);
+ if(Incoming<2.5)return;
+ V.X=Core.OutVelX_mps;V.Y=Core.OutVelY_mps;V.Z=Core.OutVelZ_mps;
+ Outgoing=V Dot N;
+ Limit=FMax(0.4,Incoming*0.25);
+ if(Outgoing<=Limit)return;
+ // At COM: remove only rebound normal velocity, preserve tangential and angular momentum.
+ J=N*(Limit-Outgoing)*MassKg;
+ P.X=Core.OutPosX_m;P.Y=Core.OutPosY_m;P.Z=Core.OutPosZ_m;
+ if(Core.NativeApplyImpulseAtPoint(J.X,J.Y,J.Z,P.X,P.Y,P.Z))
+ {
+  V114LandingEvents++;V114LastReboundBefore=Outgoing;V114LastReboundAfter=Limit;
+  if(bDiagnosticLog && V114LandingEvents<=12)Log("HB2_V114_LANDING incoming="$Incoming$" rebound="$Outgoing$" limit="$Limit);
+ }
+}
+function V132AuditStep(vector PoseResult)
+{
+ local vector A;
+ if(!bV132MotionAudit)return;
+ // Existing strict overlap is already confirmed at t=0; avoid redundant search.
+ V132Samples++;
+ if(PoseResult.X==2){V132StartOverlap++;return;}
+ A=Core.NativeV132Audit();
+ V132Calls+=int(A.Y);
+ if(A.X==-1)V132Clear++;
+ else if(A.X<0)V132Unknown++;
+ else if(A.X==0)V132StartOverlap++;
+ else V132MotionOverlap++;
+ if(A.Z>0)V132Uncertain++;
+ if(A.X>0 && A.X<=1 && PoseResult.Y==0 && V132MotionOverlap<=12)
+  Log("HB2_V132_TRANSIENT body="$Self$" step="$TotalStepCount$" sample="$A.X$" calls="$A.Y$" earlierUncertain="$A.Z);
+}
+function V132AuditFallback(vector Center,vector N)
+{
+ local vector P,H,Start;
+ local float Dist,Span,Depth;
+ local Actor Hit;
+ if(!bV132MotionAudit || !bV13Diagnostic)return;
+ V132FallbackChecks++;
+ N=Normal(N);
+ Span=VSize(ChassisHalfUU)+8;
+ Start=Center+N*Span;
+ if(class'HB2WorldQuery'.static.GroundQuery(Self,Start,-N,2*Span,False,P,H,Dist,Hit)
+  && Hit==Level && (Normal(H) Dot N)>0.98)
+ {
+  Depth=V111LocalDepth(Center,P,N);
+  if(Depth>0.05)V132FallbackVerified++;
+ }
+ if(V132FallbackChecks<=8)Log("HB2_V132_FALLBACK body="$Self$" step="$TotalStepCount$" checks="$V132FallbackChecks$" verified="$V132FallbackVerified$" depthUU="$Depth);
+}
+function V131AuditStep()
+{
+ local vector A;
+ if(!bV131ConvexAudit)return;
+ A=Core.NativeV131Audit();V131Samples++;
+ V132AuditStep(A);
+ if(A.X<0 || A.Y<0 || A.Z==-2)V131Unknown++;
+ if(A.Y==0)V131Clear++;
+ if(A.Y==1)V131Boundary++;
+ if(A.Y==2)V131Overlap++;
+ if(A.Z>=0){V131EndBound++;if(A.Y==0)V131Rejected++;}
+ if(A.X==0 && A.Y==2)V131NewOverlap++;
+ if(V131Samples%60==0 && bV132MotionAudit)Log("HB2_V132_AUDIT body="$Self$" steps="$V132Samples$" clear="$V132Clear$" startOverlap="$V132StartOverlap$" motionOverlap="$V132MotionOverlap$" unknown="$V132Unknown$" uncertain="$V132Uncertain$" calls="$V132Calls$" fallback="$V132FallbackChecks$" verified="$V132FallbackVerified);
+ if(V131Samples%60==0)Log("HB2_V131_AUDIT body="$Self$" steps="$V131Samples$" clear="$V131Clear$" boundary="$V131Boundary$" overlap="$V131Overlap$" endBound="$V131EndBound$" rejected="$V131Rejected$" newOverlap="$V131NewOverlap$" unknown="$V131Unknown);
+}
+function V13AuditStep()
+{
+ local vector A;
+ if(!bV13Diagnostic || !bSuspensionEnabled || !ModernVehicleProfileActive())return;
+ A=Core.NativeV13Audit();V13Samples++;
+ V131AuditStep();
+ if(A.X==-2 || A.Y==-2 || A.Z==-2)V13Unknown++;
+ if(A.Y>=0)V13Bound++;
+ if(A.Z>=0)V13Corner++;
+ if(A.X>0 && A.X<=1)
+ {
+  V13CenterEnter++;
+  Log("HB2_V13_CENTER_CROSS body="$Self$" step="$TotalStepCount$" toi="$A.X$" before="$Location$" afterM="$Core.OutPosX_m$","$Core.OutPosY_m$","$Core.OutPosZ_m$" contacts="$ContactCount$" wheels="$WheelContactCount);
+ }
+ if(A.X==0)V13CenterSolid++;
+ if(V13Samples%60==0)Log("HB2_V13_AUDIT body="$Self$" steps="$V13Samples$" unknown="$V13Unknown$" bound="$V13Bound$" corner="$V13Corner$" centerCross="$V13CenterEnter$" centerAtStart="$V13CenterSolid);
+}
+function V135Capture()
+{
+ local int I;
+ if(!bV135WheelAudit || (TotalStepCount+1)%6!=0 || !bSuspensionEnabled)return;
+ V135PreviousSteer=LastEffectiveSteerRad;
+ for(I=0;I<WheelCount;I++)
+ {
+  V135PreviousLength[I]=LastWheelLengthUU[I];
+  if(V135PreviousLength[I]<0.5 && PrevWheelHadContact[I]==0)V135PreviousLength[I]=SuspensionRestUU[I];
+ }
+}
+function bool V1336PostStep()
+{
+ local vector A,L,PrevL;
+ local int I;
+ local float Steer,LengthUU,PrevSteer,Mark,Elapsed;
+ if(!bSuspensionEnabled || !ModernVehicleProfileActive() || bArmorDestroyed)return False;
+ if(bV134Guard || bV13Diagnostic)
+ {
+  A=Core.NativeV134Guard(bV134Guard);
+  if(A.X>0)V134Candidates++;
+  if(A.X==2)
+  {
+   V134Applied++;
+   if(V134Applied<=12)Log("HB2_V134_GUARD body="$Self$" step="$TotalStepCount$" fraction="$A.Y);
+  }
+  if(A.X<0)V134Unresolved++;
+ }
+ if(bV141MoverGuard && A.X!=2)
+ {
+  Mark=AppSeconds();
+  A=Core.V141MoverGuard(True);
+  Elapsed=AppSeconds()-Mark;
+  V141MoverSec+=Elapsed;V141MoverPeakSec=FMax(V141MoverPeakSec,Elapsed);
+  V141MoverChecks+=int(A.Y);
+  if(A.X==2)V141MoverApplied++;else V141MoverUnknown+=int(A.Z);
+ }
+ if(bV141WarmStart)
+ {
+  A=Core.V141ManifoldStats();
+  V141WarmMatches+=int(A.Y);V141WarmReused+=int(A.Z);
+ }
+ if(TotalStepCount%60==0 && (bV141MoverGuard || bV141WarmStart))
+  Log("HB2_V141 body="$Self$" step="$TotalStepCount$" moverChecks="$V141MoverChecks$" applied="$V141MoverApplied$" unknown="$V141MoverUnknown$" moverMs="$(1000*V141MoverSec)$" moverPeakMs="$(1000*V141MoverPeakSec)$" warmMatches="$V141WarmMatches$" warmReused="$V141WarmReused);
+ if(bV135WheelAudit && TotalStepCount%6==0)
+ {
+  for(I=0;I<WheelCount;I++)
+  {
+   LengthUU=LastWheelLengthUU[I];
+   if(LengthUU<0.5 && PrevWheelHadContact[I]==0)LengthUU=SuspensionRestUU[I];
+   L=SuspensionAttachmentUU[I]+Normal(SuspensionAxisBody[I])*LengthUU;
+   Steer=0;if(I<2)Steer=V14WheelSteer(I,LastEffectiveSteerRad);
+   A=Core.NativeV135Wheel(L,WheelRadiusUU[I],WheelHalfWidthUU(I),Steer);
+   V135Samples++;
+   if(A.X==0)V135Clear++;else if(A.X==2)V135Overlap++;else if(A.X==1)V135Ambiguous++;else V135Unknown++;
+   PrevL=SuspensionAttachmentUU[I]+Normal(SuspensionAxisBody[I])*V135PreviousLength[I];
+   PrevSteer=0;if(I<2)PrevSteer=V14WheelSteer(I,V135PreviousSteer);
+   A=Core.NativeV135Sweep(PrevL,L,WheelRadiusUU[I],WheelHalfWidthUU(I),PrevSteer,Steer);
+   V135SweepCalls+=int(A.Y);
+   if(A.Z>0)V135SweepUncertain++;
+   if(A.X==-1)V135SweepClear++;else if(A.X<0)V135SweepUnknown++;else V135SweepOverlap++;
+  }
+ }
+ if(TotalStepCount%60==0 && bV13Diagnostic)
+  Log("HB2_V1336 body="$Self$" step="$TotalStepCount$" candidates="$V134Candidates$" applied="$V134Applied$" unresolved="$V134Unresolved$" wheelSamples="$V135Samples$" wheelClear="$V135Clear$" wheelOverlap="$V135Overlap$" wheelAmbiguous="$V135Ambiguous$" wheelUnknown="$V135Unknown$" recovered="$V136Recovered);
+ if(TotalStepCount%60==0 && bV13Diagnostic && bV135WheelAudit)Log("HB2_V135_SWEEP body="$Self$" step="$TotalStepCount$" samples="$V135Samples$" clear="$V135SweepClear$" overlap="$V135SweepOverlap$" unknown="$V135SweepUnknown$" uncertain="$V135SweepUncertain$" calls="$V135SweepCalls);
+ // Store only grounded upright poses, not the last arbitrary location.
+ if(bV136Recovery && Core.NativeV136Recovery(WheelContactCount==WheelCount && Abs(Core.OutPitch_rad)<0.40 && Abs(Core.OutRoll_rad)<0.40 && Core.OutAngularSpeed_radps<2,WheelContactCount==0,(CrushDriver!=None || (ExternalSeat!=None && ExternalSeat.Driver!=None) || bDriverActive)))
+ {
+  V136Recovered++;
+  V143AppliedSteer=0;
+  ClearWheelContactHistory();
+  for(I=0;I<WheelCount;I++){WheelOmegaRadps[I]=0;V14Slip[I]=0;LastWheelLengthUU[I]=SuspensionRestUU[I];}
+  WheelContactCount=0;PawnContact=None;PendingImpulseUU=vect(0,0,0);
+  Log("HB2_V136_RECOVER body="$Self$" step="$TotalStepCount$" count="$V136Recovered);
+  return True;
+ }
+ return False;
+}
+function bool V141Step(float DT)
+{
+ if(bV141WarmStart && ModernVehicleProfileActive())return Core.V141StepSuspended(DT,True);
+ return Core.NativeStepSuspended(DT);
+}
+function float V15Now()
+{
+ if(bV15Profile && Core!=None)return Core.V15Clock();
+ return AppSeconds();
+}
+function V15Begin()
+{
+ local int I;
+ if(Core==None)return;
+ for(I=0;I<5;I++){V15TraceCount[I]=0;V15TraceSec[I]=0;}
+ PerfSusp=0;PerfContacts=0;PerfTires=0;PerfNative=0;PerfSync=0;PerfTotal=0;PerfPeak=0;PerfSteps=0;PerfFrames=0;V15PostSec=0;V15NextReport=120;
+ Core.V15ProfileEnable(True);bV15Started=True;
+}
+function V15Report()
+{
+ local vector Geo,Solver,Prep;
+ local int I,Count;
+ local float TraceSec;
+ if(!bV15Started || Core==None)return;
+ Geo=Core.V15NativeStats(0);Solver=Core.V15NativeStats(1);Prep=Core.V15NativeStats(2);
+ for(I=0;I<5;I++){Count+=V15TraceCount[I];TraceSec+=V15TraceSec[I];}
+ Log("HB2_V15_PROFILE body="$Self$" steps="$PerfSteps$" calls="$PerfFrames$" totalMs="$(1000*PerfTotal)$" suspMs="$(1000*PerfSusp)$" contactMs="$(1000*PerfContacts)$" tireMs="$(1000*PerfTires)$" stepMs="$(1000*PerfNative)$" postMs="$(1000*V15PostSec)$" syncMs="$(1000*PerfSync)$" peakCallMs="$(1000*PerfPeak));
+ Log("HB2_V15_QUERY body="$Self$" traceCount="$Count$" traceMs="$(1000*TraceSec)$" ground="$V15TraceCount[0]$" sweep="$V15TraceCount[1]$" surface="$V15TraceCount[2]$" footprint="$V15TraceCount[3]$" pawn="$V15TraceCount[4]$" nativeGeoCalls="$int(Geo.X)$" nativeGeoMs="$Geo.Y$" nativeStepCalls="$int(Solver.X)$" nativeStepMs="$Solver.Y$" prepCalls="$int(Prep.X)$" prepMs="$Prep.Y);
+}
+function V151Report()
+{
+ local vector A,B,C,D;
+ local int I;
+ if(!bV151Shadow || Core==None)return;
+ A=Core.V151Stats(0);B=Core.V151Stats(1);C=Core.V151Stats(2);
+ Log("HB2_V151_SHADOW body="$Self$" steps="$TotalStepCount$" queries="$int(A.X)$" repeats="$int(A.Y)$" samePhase="$int(A.Z)$" sameResult="$int(B.X)$" changed="$int(B.Y)$" overflow="$int(B.Z)$" worldSame="$int(C.X)$" missSame="$int(C.Y)$" otherSame="$int(C.Z));
+ for(I=0;I<5;I++){D=Core.V151Stats(3+I);Log("HB2_V151_KIND kind="$I$" queries="$int(D.X)$" repeats="$int(D.Y)$" phaseSameResult="$int(D.Z));}
+}
+function bool V171Enabled()
+{
+ local HB2TestGame G;
+ G=HB2TestGame(Level.Game);
+ return G!=None && G.bV171Dynamics && bSuspensionEnabled && ModernVehicleProfileActive() && !bArmorDestroyed;
+}
+function bool V171UnifiedStep(float DT,vector ProposedUU)
+{
+ local array<vector> Specs,Controls,History,Results;
+ local int I;
+ local float RadiusM,Drive;
+ local bool bAudit;
+ bAudit=HB2TestGame(Level.Game).bV172AuditCCD;
+  Specs.SetSize(WheelCount);Controls.SetSize(WheelCount);History.SetSize(WheelCount);
+ if(HB2TestGame(Level.Game).bV176Tune){
+  Specs.SetSize(WheelCount+3);
+  if(bAntiRollEnabled){Specs[WheelCount].X=FrontAntiRollNpm;Specs[WheelCount].Y=RearAntiRollNpm;Specs[WheelCount].Z=AntiRollDampingNs;Specs[WheelCount+1].X=AntiRollMaxForceN;}
+  Specs[WheelCount+1].Y=8.0;Specs[WheelCount+1].Z=TireLateralSlipCoeff;if(V185Enabled()){if(HB2TestGame(Level.Game).bV187Adaptive)Specs[WheelCount+1].Z*=1+(HB2TestGame(Level.Game).V187GripScale-1)*V185Support;else Specs[WheelCount+1].Z*=HB2TestGame(Level.Game).V187GripScale;}
+  Specs[WheelCount+2].X=AeroDragNsp2;Specs[WheelCount+2].Y=0.03;Specs[WheelCount+2].Z=V179RoadLimit();
+ }
+ LastEffectiveSteerRad=EffectiveSteerRad();
+ if(ModernTorqueDriveActive())UpdateTorque4WD(DT,True);
+ else Drive=LastGas*DesiredDriveAccelMps2()*MassKg/float(WheelCount);
+ for(I=0;I<WheelCount;I++){
+  RadiusM=class'HB2WorldQuery'.static.UUToM(WheelRadiusUU[I]);
+  Specs[I].X=RadiusM;Specs[I].Y=FMax(1,WheelInertiaKgM2);Specs[I].Z=TireMu;
+  if(I<2)Controls[I].X=V14WheelSteer(I,LastEffectiveSteerRad);else Controls[I].X=0;
+  if(ModernTorqueDriveActive())Controls[I].Y=WheelDriveTorqueNm[I];
+  else Controls[I].Y=Drive*RadiusM;
+  Controls[I].Z=FClamp(FMax(LastBrake,V180DirectionBrake),0,1)*WheelBrakeTorqueNm+Abs(WheelOmegaRadps[I])*WheelBearingDampingNms+RollingResistanceCoeff*WheelLoadAt(I)*RadiusM;
+  History[I].X=WheelOmegaRadps[I];History[I].Y=WheelSpinRad[I];History[I].Z=class'HB2WorldQuery'.static.UUToM(V155HardMinUU(I));
+ }
+ if(!Core.V171Step(DT,WheelCount,Specs,Controls,History,Results,ProposedUU,bAudit)){
+  if(Results.Size()>WheelCount)Log("HB2_V171_REJECT body="$Self$" stage="$Results[WheelCount].X);
+  return False;
+ }
+  WheelContactCount=0;
+ for(I=0;I<WheelCount;I++){
+  LastWheelLengthUU[I]=Results[I].X;WheelOmegaRadps[I]=Results[I].Y;WheelSpinRad[I]=Results[I].Z;
+  PrevWheelHadContact[I]=int(WheelLoadAt(I)>1.0);WheelContactCount+=PrevWheelHadContact[I];
+  // Unified solver owns tire impulses, but torque allocation still needs
+  // the contact engagement ramp formerly maintained by ApplyOneWheelTire.
+  if(PrevWheelHadContact[I]==0)TireContactBlend[I]=0;
+  else if(TireContactRiseTime>0)TireContactBlend[I]=FClamp(TireContactBlend[I]+DT/TireContactRiseTime,0,1);
+  else TireContactBlend[I]=1;
+ }
+ if(TotalStepCount%60==0)Log("HB2_V171 body="$Self$" step="$TotalStepCount$" residualMuPen="$Results[WheelCount]$" ccd="$Results[WheelCount+1]$" ccdWork="$Results[WheelCount+2]);
+ return True;
+}
+
 function SimStep(float DT)
 {
-	local vector PrevUU, ProposedUU, PredVelM, TraceForward;
-	local float TraceTireD, TraceBarD;
-	local int Steps;
+	local vector PrevUU, ProposedUU, PredVelM, TraceForward, LandingBefore;
+	local float TraceTireD, TraceBarD, PerfStart, PerfMark;
+	local int Steps,V158RawIndex;
+ local bool bWasAirborne,bV136Restored,bUnified,bStepOK;
 
-	if (!bReady || Core == None || !Core.bReady)
+	if (Role!=ROLE_Authority || !bReady || Core == None || !Core.bReady)
 		return;
 
-	ApplyPendingImpulse();
+	if(bV15Profile && !bV15Started)V15Begin(); if(!bV15Profile && bV15Started){Core.V15ProfileEnable(False);bV15Started=False;} if(bV10Profile || bV15Profile) { PerfStart=V15Now(); PerfFrames++; }
+ bUnified=V171Enabled();
+ KWISample();
+ EnsurePawnCollisionManager(DT);
+ ApplyPendingImpulse();
 	AccumDt += DT;
 	if (AccumDt > FixedDt * MaxSubsteps)
 	{
@@ -3854,7 +5570,8 @@ function SimStep(float DT)
 	Steps = 0;
 	while (AccumDt >= FixedDt && Steps < MaxSubsteps)
 	{
-		PrevUU.X = class'HB2WorldQuery'.static.MToUU(Core.OutPosX_m);
+		if(bV151Shadow){Core.V151BeginStep();V151Phase=1;}
+        PrevUU.X = class'HB2WorldQuery'.static.MToUU(Core.OutPosX_m);
 		PrevUU.Y = class'HB2WorldQuery'.static.MToUU(Core.OutPosY_m);
 		PrevUU.Z = class'HB2WorldQuery'.static.MToUU(Core.OutPosZ_m);
 
@@ -3865,34 +5582,47 @@ function SimStep(float DT)
 		PredVelM = PredVelM + CoreGravityMps2 * FixedDt;
 		ProposedUU = PrevUU + class'HB2WorldQuery'.static.MToUUVec(PredVelM * FixedDt);
 
-		LastSimSubIndex = Steps;
+		if(PawnCollisionManager!=None && !bArmorDestroyed)PawnCollisionManager.CaptureWheels();
+ LastSimSubIndex = Steps;
 		LastStepDt = FixedDt;
 		SnapshotP13Pre();
+  if(bV158Recorder)V158Begin();
+ bWasAirborne=(WheelContactCount==0);LandingBefore=P13VelPreM;
+ if(bV10Profile || bV15Profile) PerfMark=V15Now();
 		if (bSuspensionEnabled)
 		{
-			GatherSuspensionHits(PrevUU);
-			if (!Core.NativePrepareSuspension())
+			V135Capture();
+   KWIPlaneAge=FClamp(AccumDt,0,0.1);
+   V143UpdateSteering(FixedDt);
+   GatherSuspensionHits(PrevUU);
+   if(bV158Sample)for(V158RawIndex=0;V158RawIndex<WheelCount;V158RawIndex++)V158RawLength[V158RawIndex]=LastWheelLengthUU[V158RawIndex];
+			Core.V14SetJounce(bV14Jounce && ModernVehicleProfileActive(),WheelCount);
+            if (!bUnified && !Core.NativePrepareSuspension())
 			{
 				StepFailureCount++;
 				bLastStepOK = False;
 				Warn("HB2_STEP FAIL suspension_prepare count="$StepFailureCount);
 				AccumDt -= FixedDt;
 				Steps++;
-				continue;
+				if(bV151Shadow)V151Phase=0;continue;
 			}
 		}
-		GatherContactsV2(PrevUU, ProposedUU);
-		ApplyLongitudinalForces(FixedDt);
+		if(bV10Profile || bV15Profile) { PerfSusp+=V15Now()-PerfMark; PerfMark=V15Now(); }
+ if(bV151Shadow)V151Phase=2;
+ GatherContactsV2(PrevUU, ProposedUU);
+ if(bV10Profile || bV15Profile) { PerfContacts+=V15Now()-PerfMark; PerfMark=V15Now(); }
+		if(bV151Shadow)V151Phase=3;
+        if(!bUnified)ApplyLongitudinalForces(FixedDt);
 		if(bLogLandingTrace)
 		{
 			TraceForward=vector(Rotation);
 			TraceTireD=LandingRollRate(TraceForward)-(P13OmegaPre Dot TraceForward);
 		}
-		UpdateEngineAudio();
-		ApplyAntiRollBars(FixedDt);
+		if(!bUnified)UpdateEngineAudio();
+		if(!bUnified)ApplyAntiRollBars(FixedDt);
 		if(bLogLandingTrace)
 			TraceBarD=LandingRollRate(TraceForward)-(P13OmegaPre Dot TraceForward)-TraceTireD;
-		if (bPawnCrushEnabled && ModernVehicleProfileActive())
+		if (!bUnified && bPawnSolverContactsEnabled && ModernVehicleProfileActive() && !bArmorDestroyed)
 		{
 			PredVelM.X = Core.OutVelX_mps;
 			PredVelM.Y = Core.OutVelY_mps;
@@ -3903,21 +5633,38 @@ function SimStep(float DT)
 		}
 		else
 			PawnContact = None;
-		if ((bSuspensionEnabled && !Core.NativeStepSuspended(FixedDt))
-			|| (!bSuspensionEnabled && !Core.NativeStep(FixedDt)))
+		if(bV10Profile || bV15Profile) { PerfTires+=V15Now()-PerfMark; PerfMark=V15Now(); }
+ if(bV158Sample)V158State(1);
+ if(bUnified)bStepOK=V171UnifiedStep(FixedDt,ProposedUU);
+ else if(bSuspensionEnabled)bStepOK=V141Step(FixedDt);
+ else bStepOK=Core.NativeStep(FixedDt);
+ if(!bStepOK)
 		{
 			StepFailureCount++;
 			bLastStepOK = False;
 			Warn("HB2_STEP FAIL atomic_reject count="$StepFailureCount$" dt="$FixedDt$" contacts="$ContactCount);
 			AccumDt -= FixedDt;
 			Steps++;
-			continue;
+			if(bV151Shadow)V151Phase=0;continue;
 		}
-		bLastStepOK = True;
-		TotalStepCount++;
+		if(bV10Profile || bV15Profile) { PerfNative+=V15Now()-PerfMark; PerfMark=V15Now(); PerfSteps++; }
+ bLastStepOK = True;
+ if(bV158Sample)V158State(2);
+ TotalStepCount++;
+ if(bV153WheelShadow && TotalStepCount%600==0)V153Report();
+ if(bV151Shadow)V151Phase=4;
+ V13AuditStep();
+ bV136Restored=False;if(!bUnified)bV136Restored=V1336PostStep();
+ if(bV158Sample)V158State(3);
+ if(!bUnified && !bV136Restored && bV154Active){V154ActiveStep(FixedDt);if(TotalStepCount%600==0)V154Report();}
+ if(bV158Sample)V158State(4);
+ if(!bUnified)V114DampLanding(LandingBefore,bWasAirborne);
+ if(!bUnified && !bV136Restored && V157Mask!=0)V157Assist(FixedDt);
+ if(bV15Profile){V15PostSec+=V15Now()-PerfMark;PerfMark=V15Now();}
 		if (bSuspensionEnabled)
 		{
 			CaptureWheelForceTelemetry();
+   V137RecordJounce();
 			if(bLogLandingTrace)
 				LogLandingTrace(TraceTireD,TraceBarD);
 			LogWheelContactIfNeeded();
@@ -3929,19 +5676,27 @@ function SimStep(float DT)
 			Warn("HB2_STATE FAIL nonfinite count="$NonFiniteStateCount$" q="$Core.OutQuatW$","$Core.OutQuatX$","$Core.OutQuatY$","$Core.OutQuatZ$" omega="$Core.OutAngX_radps$","$Core.OutAngY_radps$","$Core.OutAngZ_radps);
 			AccumDt -= FixedDt;
 			Steps++;
-			continue;
+			if(bV151Shadow)V151Phase=0;continue;
 		}
-		if (!ConstrainPawnContact())
+		if(bV151Shadow)V151Phase=5;
+        if (!bUnified && !ConstrainPawnContact())
 		{
 			ActorSyncFailureCount++;
 			Warn("HB2_SYNC FAIL pawn contact state rejected");
 		}
 		else if (PullCoreToActor())
-			ApplyPawnCrush();
-		AdvanceWheelSpin(FixedDt);
+ {
+ if(bV136Restored)LastSafeLoc=Location;
+ if(!bV136Restored)ApplyPawnCrush();
+ if(!bV136Restored && PawnCollisionManager!=None && !bArmorDestroyed)PawnCollisionManager.ProcessStep(PrevUU);
+ }
+		if(!bUnified)AdvanceWheelSpin(FixedDt);else UpdateEngineAudio();
 		UpdateVisualWheels();
 		LogP13ContactAfterStep();
 		LogP13CAfterStep();
+ if(bV158Sample)V158End();
+ if(bV151Shadow)V151Phase=0;
+ if(bV10Profile || bV15Profile) PerfSync+=V15Now()-PerfMark;
 		if (bP13HSLatch)
 		{
 			if (Core.OutAngularSpeed_radps > P13HSLatchedOmega)
@@ -3952,19 +5707,44 @@ function SimStep(float DT)
 
 		if (LastMaxPenUU < 2.0 && Core.OutAngularSpeed_radps < 3.0
 			&& Abs(Core.OutPitch_rad) < 0.40 && Abs(Core.OutRoll_rad) < 0.40
-			&& WheelContactCount >= 4)
+			&& WheelContactCount >= WheelCount)
 			LastSafeLoc = Location;
 		AccumDt -= FixedDt;
 		Steps++;
 	}
+ if(bV151Shadow)V151Phase=0;
+ if(bV10Profile || bV15Profile)
+ {
+  PerfMark=V15Now()-PerfStart;
+  PerfTotal+=PerfMark;
+  PerfPeak=FMax(PerfPeak,PerfMark);
+  if(bV15Profile){if(PerfSteps>=V15NextReport){V15Report();V15NextReport=PerfSteps+120;}}
+  else if(Level.TimeSeconds>=PerfNext && PerfSteps>0)
+  {
+   Log("HB2_V101_PERF steps="$PerfSteps$" calls="$PerfFrames$" suspMs="$(1000*PerfSusp/PerfSteps)$" contactsMs="$(1000*PerfContacts/PerfSteps)$" tiresMs="$(1000*PerfTires/PerfSteps)$" nativeMs="$(1000*PerfNative/PerfSteps)$" syncMs="$(1000*PerfSync/PerfSteps)$" totalMs="$(1000*PerfTotal/PerfSteps)$" peakCallMs="$(1000*PerfPeak));
+   PerfSusp=0; PerfContacts=0; PerfTires=0; PerfNative=0; PerfSync=0; PerfTotal=0; PerfPeak=0; PerfSteps=0; PerfFrames=0;
+   PerfNext=Level.TimeSeconds+1.0;
+  }
+ }
 }
 
 simulated event Tick(float DT)
 {
 	Super.Tick(DT);
-	if (!bReady)
+ if(Role!=ROLE_Authority){NetProxyTick(DT);if(bArmorDestroyed)UpdateWreckVisual();return;}
+ if(bArmorDestroyed && bKeepWreck){TickWreck(DT);UpdateWreckVisual();return;}
+ if(!bReady)
 		return;
-	SimStep(DT);
+	if(ExternalSeat!=None)ExternalSeat.Step(DT);
+ else if(Level.NetMode!=NM_Standalone && CrushDriver!=None)CrushDriver.NetApplyInput(DT);
+ TickMountEngine();
+ SimStep(DT);V182MixAudio(DT);
+ KWIReport();
+ SyncDriverSeat();
+ UpdateArmor(DT);
+ if(Level.NetMode!=NM_Standalone && !bArmorDestroyed)NetPublishSnapshot();
+ ArmorSmokeTest();
+ if(bArmorDestroyed) return;
 	if (bDiagnosticLog && Level.TimeSeconds >= NextLogTime)
 	{
 		NextLogTime = Level.TimeSeconds + DiagnosticInterval;
@@ -4023,7 +5803,7 @@ simulated event Tick(float DT)
 					$" antiFrontN="$LastAntiRollFrontN
 					$" antiRearN="$LastAntiRollRearN
 					$" antiFail="$AntiRollImpulseFailureCount
-					$" engineSound="$AmbientSound$" soundPitch="$SoundPitch
+					$" engineSound="$AmbientSound$" soundPitch="$SoundPitch$" soundRPM="$V181SoundRPM
 					$" speedKmh="$(VSize(Velocity) / 52.5 * 3.6));
 		}
 	}
@@ -4049,12 +5829,14 @@ function ClearSimControlState()
 	PendingImpulseUU = vect(0,0,0);
 	LastGas = 0;
 	LastSteer = 0;
+ V143AppliedSteer=0;
 	LastBrake = 0;
 	bDriverActive = False;
 	ForwardGear = 1;
 	DriveDirection = 0;
 	LastEngagedDirection = 0;
 	GearShiftCooldownSec = 0;
+ V180DirectionBrake=0;V181SoundRPM=0;V183RPM=0;
 	EngineRPM = EngineIdleRPM;
 	LastEngineSoundPitch = 64;
 	SoundPitch = 64;
@@ -4070,16 +5852,17 @@ function ClearSimControlState()
 	LastRollImpulseNs = 0;
 	LastEngineImpulseNs = 0;
 	LastAeroImpulseNs = 0;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		WheelSpinRad[i] = 0;
 		WheelOmegaRadps[i] = 0;
 		WheelDriveTorqueNm[i] = 0;
 		TireContactBlend[i] = 0;
+            V14Slip[i]=0;
 		LastWheelHitActor[i] = None;
 	}
 	ClearWheelContactHistory();
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		PrevTireForceMagN[i] = 0;
 		MaxTireForceDeltaN[i] = 0;
@@ -4170,7 +5953,7 @@ function bool UprightFourWheelsOk(vector ComUU, rotator R)
 	local Actor Hit;
 
 	Hits = 0;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		AttachmentUU = ComUU + (SuspensionAttachmentUU[i] >> R);
 		AxisDown = Normal(SuspensionAxisBody[i] >> R);
@@ -4257,7 +6040,7 @@ function bool RecoverUpright()
 
 	bLastRecoverOK = False;
 	LastRecoverReason = "not_attempted";
-	if (!bReady || Core == None || !Core.bReady)
+	if (Role!=ROLE_Authority || !bReady || Core == None || !Core.bReady)
 	{
 		LastRecoverReason = "core_not_ready";
 		Warn("HB2_RESET FAIL reason="$LastRecoverReason);
@@ -4343,6 +6126,9 @@ function ResetTo(vector Loc, vector VelUU)
 		Warn("HB2_RESET FAIL SetLocation target="$Loc);
 		return;
 	}
+	if(Core!=None)Core.NativeV136Forget();
+ bV157Righting=False;V157StillSteps=0;V157RunSteps=0;V157Cooldown=0;V158Head=0;V158Size=0;V158Post=0;V158Stall=0;bV158Sample=False;
+ V143AppliedSteer=0;
 	LastSafeLoc = Loc;
 	AccumDt = 0;
 	ClearWheelContactHistory();
@@ -4360,7 +6146,7 @@ function ResetTo(vector Loc, vector VelUU)
 function ClearWheelContactHistory()
 {
 	local int i;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 	{
 		PrevWheelHadContact[i] = 0;
 		PrevWheelLengthUU[i] = 0;
@@ -4373,9 +6159,253 @@ function ClearWheelContactHistory()
 	}
 }
 
-event Destroyed()
+function bool ArmorAllowsDamage(name D,Pawn P)
 {
-	local int i;
+ if(P!=None && P.IsA('Titan') && D=='hacked')return True;
+ if(D=='corroded' || D=='stung' || D=='crushed' || D=='slashed' || D=='bitten') return False;
+ if(P!=None && (P.IsA('Tentacle') || P.IsA('Slith') || P.IsA('Titan') || P.IsA('Gasbag'))) return False;
+ return D=='shot' || D=='exploded' || D=='jolted' || D=='zapped' || D=='shredded'
+  || D=='decapitated' || D=='pulsed' || D=='energy' || D=='electrified' || D=='bullet'
+  || D=='rocket' || D=='plasma' || D=='burned' || D=='gibbed' || D=='shock';
+}
+function ApplyArmorDamage(int Damage,Pawn P,name D)
+{
+ if(Damage<=0 || bArmorDestroyed || Role!=ROLE_Authority) return;
+ ArmorHP=Max(0,ArmorHP-Damage);
+ Log("HB2_ARMOR_DAMAGE type="$D$" amount="$Damage$" hp="$ArmorHP);
+ if(ArmorHP==0) DestroyArmoredVehicle(P,D);
+}
+event TakeDamage(int Damage,Pawn EventInstigator,vector HitLocation,vector Momentum,name DamageType)
+{
+ if(!bArmorInitialized || bArmorDestroyed || Role!=ROLE_Authority || Damage<=0) return;
+ if(EventInstigator!=None && (EventInstigator==CrushDriver || (ExternalSeat!=None && EventInstigator==ExternalSeat.Driver))) return;
+ if(!ArmorAllowsDamage(DamageType,EventInstigator))
+ {
+  Log("HB2_ARMOR_IMMUNE type="$DamageType$" hp="$ArmorHP);
+  return;
+ }
+ // Splash can hit several overlapping proxies in the same frame.
+ if(ArmorLastDamageTime==Level.TimeSeconds && ArmorLastInstigator==EventInstigator
+  && ArmorLastDamageType==DamageType && VSize(HitLocation-ArmorLastHit)<0.1)
+ {
+  if(Damage<=ArmorLastDamage) return;
+  Damage-=ArmorLastDamage;
+  ArmorLastDamage+=Damage;
+ }
+ else ArmorLastDamage=Damage;
+ ArmorLastDamageTime=Level.TimeSeconds;
+ ArmorLastInstigator=EventInstigator;
+ ArmorLastDamageType=DamageType;
+ ArmorLastHit=HitLocation;
+ if(EventInstigator!=None && EventInstigator.IsA('Titan') && DamageType=='hacked')Damage=Clamp(int(float(Damage)*0.10+0.5),1,25);
+ ApplyArmorDamage(Damage,EventInstigator,DamageType);
+}
+function DestroyArmoredVehicle(Pawn P,name D)
+{
+ local HB2Driver Driver;
+ local PlayerPawn ExternalDriver;
+ if(bArmorDestroyed)return;
+ bArmorDestroyed=True;AmbientSound=None;MountEngineState=0;V182StopMixer();
+ if(PawnCollisionManager!=None){PawnCollisionManager.Destroy();PawnCollisionManager=None;}
+ Driver=CrushDriver;
+ if(ExternalSeat!=None){ExternalDriver=ExternalSeat.Driver;ExternalSeat.Destroy();}
+ SetCrushDriver(None);
+ Spawn(class'SpriteBallExplosion',,,Location);
+ Log("HB2_ARMOR_DESTROYED type="$D);
+ if(Driver!=None)Driver.VehicleDestroyed(P,D,Location);
+ if(ExternalDriver!=None){ExternalDriver.Health=0;ExternalDriver.Died(P,D,Location);}
+ if(!bKeepWreck){bReady=False;Destroy();return;}
+ LastGas=0;LastSteer=0;LastBrake=1;ImpulseUU(vect(0,0,45));
+ Log("HB2_WRECK_COAST speed="$VSize(Velocity));
+}
+function TickWreck(float DT)
+{
+ local int I;
+ local vector X,Y,Z;
+ if(bWreckSettled || !bReady)return;
+ WreckAge+=DT;LastGas=0;LastSteer=0;LastBrake=1;
+ SimStep(DT);AmbientSound=None;GetAxes(Rotation,X,Y,Z);
+ for(I=0;I<3;I++)if(ArmorTargets[I]!=None)ArmorTargets[I].SetLocation(Location+X*float(I-1)*FMax(0,ChassisHalfUU.X-ChassisHalfUU.Y*0.88));
+ if(Level.NetMode!=NM_Standalone)NetPublishSnapshot();
+ if(VSize(Velocity)<18 && (WheelContactCount>=2 || (Core!=None && Core.OutContacts>0)))WreckStillTime+=DT;else WreckStillTime=0;
+ if(WreckStillTime>=0.8 || (WreckAge>12 && (WheelContactCount>=2 || (Core!=None && Core.OutContacts>0)) && VSize(Velocity)<100))
+ {
+  bWreckSettled=True;bReady=False;Velocity=vect(0,0,0);
+  if(Core!=None){if(Level.NetMode!=NM_Standalone){NetNextSnapshot=0;NetPublishSnapshot();}Core.Destroy();Core=None;}
+  for(I=0;I<3;I++)if(ArmorTargets[I]!=None){ArmorTargets[I].SetCollision(True,True,True);ArmorTargets[I].bProjTarget=False;}
+  Log("HB2_WRECK_SETTLED age="$WreckAge$" loc="$Location);
+ }
+}
+simulated function UpdateWreckVisual()
+{
+ local int I,N;
+ local vector X,Y,Z,P;
+ if(Level.NetMode==NM_DedicatedServer)return;
+ if(!bWreckVisual)
+ {
+  bWreckVisual=True;WreckVisualStart=Level.TimeSeconds;
+  if(Vis!=None){Vis.ScaleGlow=0.35;Vis.AmbientGlow=0;}
+  if(VisNose!=None)VisNose.bHidden=True;
+  if(VisTail!=None)VisTail.bHidden=True;
+ }
+ if(Level.TimeSeconds-WreckVisualStart>40 || Region.Zone.bWaterZone)
+ {
+  ClearWreckFX();return;
+ }
+ GetAxes(Rotation,X,Y,Z);
+ N=2;if(WheelCount==6)N=3;
+ for(I=0;I<N;I++)
+ {
+  P=Location+X*(float(I-1)*ChassisHalfUU.X*0.6)+Z*ChassisHalfUU.Z*0.7;
+  if(WreckFire[I]==None)WreckFire[I]=Spawn(class'HB2WreckFire',Self,,P);
+  if(WreckSmoke[I]==None)WreckSmoke[I]=Spawn(class'HB2WreckSmoke',Self,,P);
+  if(WreckEmbers[I]==None)WreckEmbers[I]=Spawn(class'HB2WreckEmbers',Self,,P);
+  if(WreckFire[I]!=None)WreckFire[I].SetLocation(P);
+  if(WreckSmoke[I]!=None)WreckSmoke[I].SetLocation(P+vect(0,0,18));
+  if(WreckEmbers[I]!=None)WreckEmbers[I].SetLocation(P);
+ }
+}
+simulated function ClearWreckFX()
+{
+ local int I;
+ for(I=0;I<3;I++)
+ {
+  if(WreckFire[I]!=None){WreckFire[I].Kill();WreckFire[I]=None;}
+  if(WreckSmoke[I]!=None){WreckSmoke[I].Kill();WreckSmoke[I]=None;}
+  if(WreckEmbers[I]!=None){WreckEmbers[I].Kill();WreckEmbers[I]=None;}
+ }
+}
+function ApplyArmorHazard(float DT,int DamagePerSecond,bool bDestructive)
+{
+ local int Damage;
+ if(DamagePerSecond<=0 && !bDestructive) return;
+ ArmorHazardAccum+=DT*FMax(ArmorMaxHP*0.25,float(DamagePerSecond));
+ Damage=int(ArmorHazardAccum);
+ if(Damage>0)
+ {
+  ArmorHazardAccum-=Damage;
+  ApplyArmorDamage(Damage,None,'VehicleHazard');
+ }
+}
+function UpdateArmor(float DT)
+{
+ local int I,DPS;
+ local float R,Offset;
+ local vector X,Y,Z,P;
+ local ZoneInfo A;
+ local bool bHazard;
+ if(Role!=ROLE_Authority || bArmorDestroyed) return;
+ if(!bArmorInitialized)
+ {
+  bArmorInitialized=True;
+  ArmorHP=ArmorMaxHP;
+  Log("HB2_ARMOR_READY hp="$ArmorHP);
+ }
+ GetAxes(Rotation,X,Y,Z);
+ R=ChassisHalfUU.Y*0.88;
+ Offset=FMax(0,ChassisHalfUU.X-R);
+ for(I=0;I<3;I++)
+ {
+  P=Location+X*(float(I-1)*Offset);
+  if(ArmorTargets[I]==None)
+  {
+   ArmorTargets[I]=Spawn(class'HB2ArmorTarget',Self,,P);
+   if(ArmorTargets[I]!=None)
+   {
+    ArmorTargets[I].Vehicle=Self;
+    ArmorTargets[I].SetCollisionSize(R,ChassisHalfUU.Z*0.88);
+    ArmorTargets[I].SetCollision(True,False,False);
+   }
+  }
+  if(ArmorTargets[I]!=None) ArmorTargets[I].SetLocation(P);
+ }
+ P=Location-Z*(ChassisHalfUU.Z+4);
+ if(ArmorProbe==None)
+ {
+  ArmorProbe=Spawn(class'HB2ArmorTarget',Self,,P);
+  if(ArmorProbe!=None){ArmorProbe.bProbeOnly=True;ArmorProbe.bProjTarget=False;}
+ }
+ if(ArmorProbe!=None) ArmorProbe.SetLocation(P);
+ for(I=0;I<5;I++)
+ {
+  A=None;
+  if(I==0) A=Region.Zone;
+  else if(I==4){if(ArmorProbe!=None) A=ArmorProbe.Region.Zone;}
+  else if(ArmorTargets[I-1]!=None) A=ArmorTargets[I-1].Region.Zone;
+  if(A!=None && A.bWaterZone && (A.bPainZone || A.bDestructive || A.DamagePerSec>0))
+  {
+   bHazard=True;
+   DPS=Max(DPS,A.DamagePerSec);
+  }
+ }
+ if(bHazard) ApplyArmorHazard(DT,DPS,True);
+ else ArmorHazardAccum=0;
+}
+function ArmorSmokeTest()
+{
+ local Projectile R;
+ local vector P;
+ local int H;
+ if(HB2TestGame(Level.Game)==None || !HB2TestGame(Level.Game).bArmorSmoke || ArmorTargets[1]==None || bArmorSmokeDone) return;
+ if(ArmorTestStart==0) ArmorTestStart=Level.TimeSeconds;
+ if(ArmorTestPhase==0 && Level.TimeSeconds-ArmorTestStart>0.6)
+ {
+  H=ArmorHP;
+  TakeDamage(100,None,Location,vect(0,0,0),'corroded');
+  TakeDamage(100,None,Location,vect(0,0,0),'stung');
+  TakeDamage(100,None,Location,vect(0,0,0),'crushed');
+  Log("HB2_ARMOR_TEST immune="$(ArmorHP==H));
+  TakeDamage(100,None,Location,vect(0,0,0),'shot');
+  Log("HB2_ARMOR_TEST bullet="$(ArmorHP==H-100));
+  H=ArmorHP;
+  ApplyArmorHazard(0.5,40,True);
+  Log("HB2_ARMOR_TEST hazard="$(ArmorHP==H-ArmorMaxHP/8));
+  ArmorTestHP=ArmorHP;
+  P=ArmorTargets[1].Location+vect(0,0,180);
+  R=Spawn(class'SkaarjProjectile',,,P,rot(-16384,0,0));
+  if(R!=None) R.Velocity=vect(0,0,-800);
+  ArmorTestPhase=1;
+ }
+ if(ArmorTestPhase==1 && Level.TimeSeconds-ArmorTestStart>1.3)
+ {
+  Log("HB2_ARMOR_TEST energyLive="$(ArmorHP<ArmorTestHP)$" hp="$ArmorHP);
+  ArmorTestHP=ArmorHP;
+  P=ArmorTargets[1].Location+vect(0,0,180);
+  R=Spawn(class'TentacleProjectile',,,P,rot(-16384,0,0));
+  if(R!=None) R.Velocity=vect(0,0,-800);
+  ArmorTestPhase=2;
+ }
+ if(ArmorTestPhase==2 && Level.TimeSeconds-ArmorTestStart>2.0)
+ {
+  Log("HB2_ARMOR_TEST tentacleLive="$(ArmorHP==ArmorTestHP));
+  P=ArmorTargets[1].Location+vect(0,0,150);
+  R=Spawn(class'UnrealI.BigRock',,,P,rot(-16384,0,0));
+  if(R!=None) R.Velocity=vect(0,0,-500);
+  ArmorTestPhase=3;
+ }
+ if(ArmorTestPhase==3 && Level.TimeSeconds-ArmorTestStart>2.8)
+ {
+  Log("HB2_ARMOR_TEST rockImmune="$(ArmorHP==ArmorTestHP)$" stepFail="$StepFailureCount);
+  bArmorSmokeDone=True;
+  ApplyArmorHazard(10,40,True);
+ }
+}
+function ClearArmor()
+{
+ local int I;
+ for(I=0;I<3;I++) if(ArmorTargets[I]!=None) ArmorTargets[I].Destroy();
+ if(ArmorProbe!=None) ArmorProbe.Destroy();
+}
+
+simulated event Destroyed()
+{
+ local int i;
+ 
+ if(PawnCollisionManager!=None){PawnCollisionManager.Destroy();PawnCollisionManager=None;}
+ ClearWreckFX();
+ if(Role!=ROLE_Authority){DestroyVisualWheels();if(Vis!=None)Vis.Destroy();Super.Destroyed();return;}
+ if(ExternalSeat!=None)ExternalSeat.Destroy();
+ ClearArmor();
 	CrushDriver = None;
 	Instigator = None;
 	DestroyVisualWheels();
@@ -4385,7 +6415,7 @@ event Destroyed()
 	Vis = None;
 	VisNose = None;
 	VisTail = None;
-	for (i = 0; i < 4; ++i)
+	for (i = 0; i < WheelCount; ++i)
 		VisWheels[i] = None;
 	Super.Destroyed();
 }
@@ -4415,7 +6445,7 @@ function ApplyDriverInput(float Gas, float Steer, float Brake, float DT)
 	local float ControlDT, ControlRate, MaxDeltaOmega;
 	local bool bNeutralSteer;
 
-	if (!bReady || Core == None || DT <= 0)
+	if (Role!=ROLE_Authority || !bReady || Core == None || DT <= 0)
 		return;
 	// Automated gates must not inherit live keyboard state. Manual
 	// suspension driving remains available when neither gate option is set.
@@ -4489,8 +6519,136 @@ function ApplyDriverInput(float Gas, float Steer, float Brake, float DT)
 	// Gas, Space, rolling and aero run in SimStep at FixedDt.
 }
 
+simulated function NetMakeVisualLocal()
+{
+ local int i;
+ if(Vis!=None)Vis.RemoteRole=ROLE_None;
+ if(VisNose!=None)VisNose.RemoteRole=ROLE_None;
+ if(VisTail!=None)VisTail.RemoteRole=ROLE_None;
+ for(i=0;i<WheelCount;i++)if(VisWheels[i]!=None)VisWheels[i].RemoteRole=ROLE_None;
+}
+function NetPublishSnapshot()
+{
+ local int i;
+ if(Core==None || Level.TimeSeconds<NetNextSnapshot)return;
+ NetNextSnapshot=Level.TimeSeconds+0.05;
+ NetPosition=Location;NetVelocity=Velocity;NetOrientation=Rotation;
+ NetAngX=Core.OutAngX_radps;NetAngY=Core.OutAngY_radps;NetAngZ=Core.OutAngZ_radps;
+ NetQuatW=Core.OutQuatW;NetQuatX=Core.OutQuatX;NetQuatY=Core.OutQuatY;NetQuatZ=Core.OutQuatZ;
+ NetSteerRad=EffectiveSteerRad();
+ for(i=0;i<WheelCount;i++){NetWheelLength[i]=LastWheelLengthUU[i];NetWheelSpin[i]=WheelSpinRad[i];}
+ if(ExternalSeat!=None)NetInputAck=ExternalSeat.LastAccepted;
+ else if(CrushDriver!=None)NetInputAck=CrushDriver.NetLastAccepted;
+ NetSnapshotTime=Level.TimeSeconds;NetSnapshotSeq++;
+}
+simulated function NetRememberFrame()
+{
+ local int I,J;
+ if(NetSnapshotSeq<=NetLastRendered)return;
+ NetLastRendered=NetSnapshotSeq;
+ J=NetFrameHead;
+ NetFrames[J].Seq=NetSnapshotSeq;NetFrames[J].Ack=NetInputAck;
+ NetFrames[J].Stamp=NetSnapshotTime;
+ NetFrames[J].Pos=NetPosition;NetFrames[J].Vel=NetVelocity;
+ NetFrames[J].QW=NetQuatW;
+ NetFrames[J].Q.X=NetQuatX;NetFrames[J].Q.Y=NetQuatY;NetFrames[J].Q.Z=NetQuatZ;
+ NetFrames[J].Steer=NetSteerRad;
+ for(I=0;I<WheelCount;I++){NetFrames[J].Length[I]=NetWheelLength[I];NetFrames[J].Spin[I]=NetWheelSpin[I];}
+ NetFrameHead=(J+1)%8;NetFrameCount=Min(8,NetFrameCount+1);
+ NetLastArrival=Level.TimeSeconds;
+ if(NetFrameCount==1 || Abs(NetPlayback-NetSnapshotTime)>0.5)NetPlayback=NetSnapshotTime-0.1;
+}
+simulated function NetRenderFrame(float DT)
+{
+ local int I,A,B,J,Newest,Oldest;
+ local float T,Span,Age,Alpha,TargetTime;
+ local vector Pos,Vel,Offset;
+ local rotator R;
+ if(NetFrameCount==0)return;
+ Newest=(NetFrameHead+7)%8;Oldest=(NetFrameHead+8-NetFrameCount)%8;
+ A=Oldest;B=A;
+ TargetTime=NetFrames[Newest].Stamp-0.1+FClamp(Level.TimeSeconds-NetLastArrival,0,0.12);
+ NetPlayback+=FClamp(DT,0,0.1)*FClamp(1+(TargetTime-NetPlayback)*4,0.5,1.5);
+
+ NetPlayback=FClamp(NetPlayback,NetFrames[Oldest].Stamp,NetFrames[Newest].Stamp+0.12);
+ for(I=0;I<NetFrameCount;I++)
+ {
+  J=(Oldest+I)%8;
+  if(NetFrames[J].Stamp<=NetPlayback){A=J;B=J;}
+  else{B=J;break;}
+ }
+ Span=NetFrames[B].Stamp-NetFrames[A].Stamp;
+ if(Span>0.001)T=FClamp((NetPlayback-NetFrames[A].Stamp)/Span,0,1);
+ Pos=NetFrames[A].Pos+(NetFrames[B].Pos-NetFrames[A].Pos)*T;
+ Vel=NetFrames[A].Vel+(NetFrames[B].Vel-NetFrames[A].Vel)*T;
+ R=class'HB2NetMath'.static.BlendQuat(NetFrames[A].QW,NetFrames[A].Q,NetFrames[B].QW,NetFrames[B].Q,T);
+ Age=FClamp(NetPlayback-NetFrames[Newest].Stamp,0,0.12);
+ if(A==Newest && Age>0)Pos+=class'HB2NetMath'.static.PredictOffset(Vel,R,0,0,Age);
+ if(bNetOwnerPrediction)
+ {
+  Age=FClamp(Level.TimeSeconds-NetLastArrival+0.05,0,0.12);
+  Pos=NetFrames[Newest].Pos;Vel=NetFrames[Newest].Vel;
+  R=class'HB2NetMath'.static.BlendQuat(NetFrames[Newest].QW,NetFrames[Newest].Q,NetFrames[Newest].QW,NetFrames[Newest].Q,0);
+  if(NetLocalSeq>NetFrames[Newest].Ack)Offset=class'HB2NetMath'.static.PredictOffset(Vel,R,NetLocalGas,NetLocalBrake,Age);
+  else Offset=class'HB2NetMath'.static.PredictOffset(Vel,R,0,0,Age);
+  Pos+=Offset;
+
+  if(NetLocalSeq>NetFrames[Newest].Ack)R.Yaw+=int(NetLocalSteer*Age*2000);
+  A=Newest;B=Newest;T=0;
+ }
+ if(!bNetRenderInitialized || VSize(Pos-Location)>256)
+ {SetLocation(Pos);SetRotation(R);bNetRenderInitialized=True;}
+ else if(bNetOwnerPrediction)
+ {
+  Alpha=FClamp(DT*16,0,1);
+  NetCorrection=Pos-Location;
+  SetLocation(Location+NetCorrection*Alpha);
+  R.Yaw=Rotation.Yaw+int(class'HB2NetMath'.static.AngleDelta(R.Yaw,Rotation.Yaw,65536)*Alpha);
+  R.Pitch=Rotation.Pitch+int(class'HB2NetMath'.static.AngleDelta(R.Pitch,Rotation.Pitch,65536)*Alpha);
+  R.Roll=Rotation.Roll+int(class'HB2NetMath'.static.AngleDelta(R.Roll,Rotation.Roll,65536)*Alpha);
+  SetRotation(R);
+ }
+ else {SetLocation(Pos);SetRotation(R);}
+ Velocity=Vel;
+ NetRenderedSteer=NetFrames[A].Steer+(NetFrames[B].Steer-NetFrames[A].Steer)*T;
+ for(I=0;I<WheelCount;I++)
+ {
+  LastWheelLengthUU[I]=NetFrames[A].Length[I]+(NetFrames[B].Length[I]-NetFrames[A].Length[I])*T;
+  WheelSpinRad[I]=NetFrames[A].Spin[I]+class'HB2NetMath'.static.AngleDelta(NetFrames[B].Spin[I],NetFrames[A].Spin[I],6.2831853)*T;
+ }
+}
+
+
+
+simulated function NetProxyTick(float DT)
+{
+ if(NetSnapshotSeq<=0)return;
+ if(!bNetVisualReady)
+ {
+  if(ChassisProfile=="legacy_cube")ApplyLegacyCubeProfile();
+  else if(WheelCount==6)ApplySixWheelProfile();
+  else ApplyP15VehicleProfile();
+  Vis=Spawn(class'HB2Vis',Self,,NetPosition,NetOrientation);
+  if(Vis==None)return;
+
+  Vis.ApplyChassisVisual(ChassisHalfUU,ChassisProfile);
+  bVisualWheelsEnabled=(ChassisProfile=="p15_vehicle");
+  SpawnVisualWheels();NetMakeVisualLocal();bNetVisualReady=True;
+  Log("HB2_NET proxy visual ready "$Self$" core="$Core);
+ }
+ NetRememberFrame();
+ NetRenderFrame(DT);
+ UpdateChassisVisuals();
+}
+
+
+
 defaultproperties
 {
+ DriverSeatOffsetUU=(X=0,Y=0,Z=-8)
+ bKeepWreck=True
+ ArmorMaxHP=1200
+ WheelCount=4
 	DrawType=DT_Sprite
 	Texture=Texture'Engine.S_Actor'
 	bHidden=False
@@ -4509,7 +6667,35 @@ defaultproperties
 	ChassisHalfUU=(X=24.000,Y=24.000,Z=24.000)
 	ChassisProfile="legacy_cube"
 	FaceNeighborSepUU=24
-	bDrawChassisDebug=True
+	bDrawChassisDebug=False
+ bV10Profile=True
+ bV111LocalBSPDepth=False
+ bV121FiniteManifold=False
+ bV13Diagnostic=True
+ bV131ConvexAudit=True
+ bV132MotionAudit=True
+ bV137VisualTravel=True
+ bV143Steering=False
+ bV143Downhill=False
+ bV141MoverGuard=False
+ bV141WarmStart=False
+ bV14Jounce=False
+ bV14Ackermann=False
+ bV14Relaxation=False
+ bV137Steer=False
+ bV134Guard=True
+ bV135WheelAudit=True
+ bV136Recovery=True
+ bV125ActiveDrive=True
+ bV125TractionRecovery=False
+ bV125FrontGrip=False
+ bV125SteerEnvelope=False
+ bV122Recovery=False
+ bV123WheelGeometry=False
+ bV112BSPWheelObstacle=False
+ bV113WheelRecovery=False
+ bV114LandingDamping=False
+ bV101BSPGuard=True
 	Restitution=0.0
 	Friction=0.55
 	SteerMode="yaw"
@@ -4530,12 +6716,28 @@ defaultproperties
 	GearRatio4=3.000
 	ReverseGearRatio=5.400
 	MaxRoadSpeedMps=13.8889
+ bRetarderEnabled=True
+ RetarderGain=2.0
+ RetarderMaxDecelMps2=4.0
+ RetarderDeadbandMps=0.15
 	TransmissionEfficiency=0.840
 	WheelInertiaKgM2=14.000
 	WheelSlipStiffnessNspm=1400.0
 	WheelBearingDampingNms=1.250
 	WheelBrakeTorqueNm=2100.0
 	bPawnCrushEnabled=True
+ bCarcassCrushEnabled=True
+ CarcassCrushMinMps=0.5
+ CarcassCrushInstantMps=3.0
+ CarcassCrushDPS=150.0
+ bPawnBlockingEnabled=True
+ bPawnSolverContactsEnabled=True
+ bWheelPawnContactEnabled=True
+ bUnderbodyCrushEnabled=True
+ PawnSolverMinMass=250
+ WheelCrushDPS=100
+ UnderbodyCrushDPS=60
+ UnderbodyDepthUU=38
 	CrushEnterMps=1.100
 	CrushRefMps=5.000
 	CrushDamageAtRef=300.0
@@ -4621,5 +6823,23 @@ defaultproperties
 	bDiagnosticLog=True
 	DiagnosticInterval=0.5
 	RemoteRole=ROLE_SimulatedProxy
+ NetUpdateFrequency=20.0
 	bAlwaysRelevant=True
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

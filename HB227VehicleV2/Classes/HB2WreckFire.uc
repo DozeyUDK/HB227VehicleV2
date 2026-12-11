@@ -1,0 +1,33 @@
+class HB2WreckFire extends XSpriteEmitter transient;
+defaultproperties
+{
+ bNoDelete=False
+ bStatic=False
+ bStasis=False
+ bForceStasis=False
+ bStasisEmitter=False
+ bNoUpdateOnInvis=False
+ bRespawnParticles=True
+ bSpawnInitParticles=False
+ bAutoDestroy=False
+ MaxParticles=42
+ ParticlesPerSec=24
+ LifetimeRange=(Min=0.85,Max=1.6)
+ ParticleTextures(0)=Texture'UnrealShare.FlameEffect.e_a01'
+ ParticleStyle=STY_Translucent
+ SpriteAnimationType=SAN_PlayOnce
+ StartingScale=(Min=0.85,Max=1.65)
+ BoxLocation=(X=(Min=-25,Max=25),Y=(Min=-18,Max=18),Z=(Min=-8,Max=12))
+ BoxVelocity=(X=(Min=-22,Max=22),Y=(Min=-22,Max=22),Z=(Min=40,Max=90))
+ ParticleAcceleration=(Z=(Min=30,Max=60))
+ FadeInTime=0.1
+ FadeOutTime=0.55
+ TimeScale(0)=(DrawScaling=0.65,Time=0)
+ TimeScale(1)=(DrawScaling=1.35,Time=0.45)
+ TimeScale(2)=(DrawScaling=0.8,Time=1)
+ bGradualSpawnCoords=True
+ bDistanceCulling=True
+ CullDistance=9000
+ bUnlit=True
+ RemoteRole=ROLE_None
+}

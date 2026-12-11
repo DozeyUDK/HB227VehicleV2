@@ -21,6 +21,8 @@ var float ReverseDistanceUU, ObstacleOnDistanceUU, ObstacleOffDistanceUU;
 var int ObstacleOnHits, ObstacleOffHits;
 var float PeakAzMps2, PeakPenUU;
 var int WorstWheelCount, PeakChassisContacts, PeakObstacleContacts;
+var int SampleSteps, SampleLost, SampleChassis, SampleGeom, IdleSamples, IdleSat, DriveSamples, DriveSlopes;
+var float IdlePeakRoll, IdlePeakLat, DrivePeak, DriveMinNZ;
 var vector IdleStartLoc;
 var float IdleDriftUU, IdleEndSpeedMps, FastYawDelta, FastEffectiveSteer;
 var int FastWheelLossSteps, FastGeomGlitches;
@@ -69,84 +71,77 @@ function bool FindVehicle()
 // pretend a vehicle was able to drive.
 function bool ProbeSite(vector Candidate, rotator Heading, out vector ComOut)
 {
-    local vector HitLoc, HitNorm, Floor, Probe, Attach;
-    local Actor H;
-    local float MinZ, MaxZ;
+    local vector P,N,Floor,Probe,Attach;
+    local Actor H, Ground;
+    local float D,MinZ,MaxZ;
     local int i;
-
-    Probe = Candidate + vect(0,0,280);
-    H = TestBody.Trace(HitLoc, HitNorm, Candidate - vect(0,0,550),
-        Probe, False);
-    if (H == None || HitNorm.Z < 0.73)
+    if (!class'HB2WorldQuery'.static.GroundQuery(TestBody,Candidate+vect(0,0,320),vect(0,0,-1),960,True,Floor,N,D,Ground))
         return False;
-    Floor = HitLoc;
-    ComOut = Floor + vect(0,0,1) * TestBody.ChassisSpawnHeightUU();
-    H = TestBody.Trace(HitLoc, HitNorm, ComOut + vect(0,0,110),
-        Floor + vect(0,0,20), False);
-    if (H != None)
+    if (Ground != Level || N.Z < 0.995)
         return False;
-
+    ComOut = Floor + vect(0,0,1)*(TestBody.ChassisSpawnHeightUU()+16.0);
     MinZ = 999999;
     MaxZ = -999999;
-    for (i = 0; i < 4; ++i)
+    for (i=0;i<4;i++)
     {
-        Attach = ComOut + (TestBody.SuspensionAttachmentUU[i] >> Heading);
-        H = TestBody.Trace(HitLoc, HitNorm, Attach + vect(0,0,50),
-            Attach - vect(0,0,220), False);
-        if (H == None || HitNorm.Z < 0.60)
+        Attach=ComOut+(TestBody.SuspensionAttachmentUU[i] >> Heading);
+        if (!class'HB2WorldQuery'.static.GroundQuery(TestBody,Attach+vect(0,0,80),vect(0,0,-1),300,True,P,N,D,H))
             return False;
-        MinZ = FMin(MinZ, HitLoc.Z);
-        MaxZ = FMax(MaxZ, HitLoc.Z);
+        if (H != Level || N.Z < 0.995) return False;
+        MinZ=FMin(MinZ,P.Z); MaxZ=FMax(MaxZ,P.Z);
     }
-    return (MaxZ - MinZ <= 42.0);
+    if (MaxZ-MinZ > 1.0) return False;
+    for (i=1;i<=4;i++)
+    {
+        Probe=Floor+vector(Heading)*float(i*220)+vect(0,0,120);
+        if (!class'HB2WorldQuery'.static.GroundQuery(TestBody,Probe,vect(0,0,-1),250,True,P,N,D,H))
+            return False;
+        if (H != Level || N.Z < 0.995 || Abs(P.Z-Floor.Z)>2.0) return False;
+    }
+    return True;
 }
 
 function bool FindStartingSite()
 {
     local PlayerStart PS;
-    local vector Position, Fwd, Probe;
+    local vector P,N,Floor,Position,Probe;
+    local Actor H;
+    local float D;
     local rotator R;
-    local int i;
-
-    foreach AllActors(class'PlayerStart', PS)
+    local int X,Y,K;
+    if (InStr(string(Level),"HB227-TerrainRally")>=0)
     {
-        R = PS.Rotation;
-        R.Pitch = 0;
-        R.Roll = 0;
-        Fwd = vector(R);
-        for (i = 0; i < 4; ++i)
-        {
-            if (i == 0) Probe = PS.Location + Fwd * 210;
-            else if (i == 1) Probe = PS.Location;
-            else if (i == 2) Probe = PS.Location - Fwd * 210;
-            else Probe = PS.Location + Fwd * 105;
-            if (!ProbeSite(Probe, R, Position))
-                continue;
-            CarRot = R;
-            CarStart = Position;
-            CarForward = Normal(Fwd);
-            Log("HB2_SPIRE SITE ps="$PS$" psLoc="$PS.Location
-                $" com="$CarStart$" facing="$CarForward);
-            return True;
-        }
-    }
-
-    R = TestBody.Rotation;
-    R.Pitch = 0;
-    R.Roll = 0;
-    if (ProbeSite(TestBody.Location, R, Position))
-    {
-        CarRot = R;
-        CarStart = Position;
-        CarForward = Normal(vector(R));
-        Log("HB2_SPIRE SITE fallback_body com="$CarStart$" facing="$CarForward);
+        P=vect(216,-64,400);
+        if(!class'HB2WorldQuery'.static.GroundQuery(TestBody,P,vect(0,0,-1),800,True,Floor,N,D,H) || !H.IsA('TerrainInfo'))
+            return False;
+        CarStart=Floor+vect(0,0,1)*(TestBody.ChassisSpawnHeightUU()+16.0);
+        CarRot=rot(0,0,0);
+        CarForward=vector(CarRot);
+        Log("HB2_RALLY SITE fixed="$CarStart$" actor="$H$" normal="$N);
         return True;
+    }
+    foreach AllActors(class'PlayerStart',PS)
+    {
+        for(K=0;K<4;K++)
+        {
+            R=rot(0,0,0); R.Yaw=K*16384;
+            for(X=-4;X<=4;X++)
+                for(Y=-4;Y<=4;Y++)
+                {
+                    Probe=PS.Location+vect(1,0,0)*float(X*200)+vect(0,1,0)*float(Y*200);
+                    if(!ProbeSite(Probe,R,Position)) continue;
+                    CarStart=Position; CarRot=R; CarForward=vector(R);
+                    Log("HB2_RALLY SITE BSP="$CarStart$" facing="$CarForward$" ps="$PS);
+                    return True;
+                }
+        }
     }
     return False;
 }
 
 function bool ResetRun(vector InitialVelUU)
 {
+    TestBody.ClearSimControlState();
     TestBody.SetRotation(CarRot);
     TestBody.ResetTo(CarStart, InitialVelUU);
     TestBody.LastGas = 0;
@@ -162,6 +157,30 @@ function float VehicleSpeedUU()
 
 function SampleState()
 {
+    SampleSteps++;
+    if (Phase==1)
+    {
+        DriveSamples++;
+        if(DriveSamples%15==0 || DriveSamples>=230)
+            Log("HB2_RALLY DRIVE_SAMPLE k="$DriveSamples$" loc="$TestBody.Location$" vel="$TestBody.Velocity
+                $" gear="$TestBody.ForwardGear$" rpm="$TestBody.EngineRPM$" omega="$TestBody.WheelOmegaRadps[0]$" torque="$TestBody.WheelDriveTorqueNm[0]
+                $" Fx="$(TestBody.LastTireFx[0]+TestBody.LastTireFx[1]+TestBody.LastTireFx[2]+TestBody.LastTireFx[3])
+                $" Fy="$(TestBody.LastTireFy[0]+TestBody.LastTireFy[1]+TestBody.LastTireFy[2]+TestBody.LastTireFy[3])
+                $" mu="$TestBody.LastTireMaxMuUtil$" n="$TestBody.LastWheelNormal[0]$" wheels="$TestBody.WheelContactCount$" contacts="$TestBody.ContactCount);
+        DrivePeak=FMax(DrivePeak,VehicleSpeedUU());
+        if (TestBody.LastWheelNormal[0].Z>0 && TestBody.LastWheelNormal[0].Z<0.98) DriveSlopes++;
+        if (DriveMinNZ==0) DriveMinNZ=1.0;
+        if(TestBody.LastWheelNormal[0].Z>0) DriveMinNZ=FMin(DriveMinNZ,TestBody.LastWheelNormal[0].Z);
+    }
+    if (Phase>=9 && Phase<=17)
+    {
+        IdleSamples++;
+        if (TestBody.LastTireMaxMuUtil>=0.99) IdleSat++;
+        IdlePeakRoll=FMax(IdlePeakRoll,Abs(TestBody.Core.OutAngX_radps));
+        IdlePeakLat=FMax(IdlePeakLat,Abs(TestBody.LastBodyLateralSpeedMps));
+    }
+    if (TestBody.WheelContactCount < 4) SampleLost++;
+    if (TestBody.ContactCount > 0) SampleChassis++;
     if (TestBody.WheelContactCount < WorstWheelCount)
         WorstWheelCount = TestBody.WheelContactCount;
     if (TestBody.ContactCount > PeakChassisContacts)
@@ -200,6 +219,51 @@ function float SignedYawDelta(float StartYaw, float EndYaw)
     return Delta;
 }
 
+function RunRetarderGate()
+{
+ local int Mode,CaseI,I,K,Grounded,AirImpulse;
+ local float OldLimit,Gas,Speed0,Speed1,J,PeakMu,OffSpeed,OnSpeed;
+ local bool OldEnabled;
+ local vector V;
+ OldLimit=TestBody.MaxRoadSpeedMps;
+ OldEnabled=TestBody.bRetarderEnabled;
+ TestBody.MaxRoadSpeedMps=7.0;
+ for(CaseI=0;CaseI<2;CaseI++)
+ {
+  Gas=float(CaseI);
+  for(Mode=0;Mode<2;Mode++)
+  {
+   ResetRun(CarForward*525.0);
+   TestBody.bRetarderEnabled=False;
+   for(I=0;I<4;I++) TestBody.WheelOmegaRadps[I]=10.0/class'HB2WorldQuery'.static.UUToM(TestBody.WheelRadiusUU[I]);
+   TestBody.PumpPhysics(1.0/60.0,1.0/60.0);
+   V.X=TestBody.Core.OutVelX_mps; V.Y=TestBody.Core.OutVelY_mps; V.Z=TestBody.Core.OutVelZ_mps;
+   Speed0=V Dot CarForward;
+   TestBody.bRetarderEnabled=(Mode==1);
+   J=0;PeakMu=0;Grounded=0;AirImpulse=0;
+   for(K=0;K<60;K++)
+   {
+    TestBody.LastGas=Gas;
+    TestBody.LastSteer=0;
+    TestBody.LastBrake=0;
+    TestBody.PumpPhysics(1.0/60.0,1.0/60.0);
+    J+=TestBody.LastRetarderImpulseNs;
+    PeakMu=FMax(PeakMu,TestBody.LastTireMaxMuUtil);
+    if(TestBody.LastCoastGroundWheels>0) Grounded++;
+    else if(TestBody.LastRetarderImpulseNs>0.001) AirImpulse++;
+   }
+   V.X=TestBody.Core.OutVelX_mps; V.Y=TestBody.Core.OutVelY_mps; V.Z=TestBody.Core.OutVelZ_mps;
+   Speed1=V Dot CarForward;
+   if(Mode==0) OffSpeed=Speed1;
+   else OnSpeed=Speed1;
+   Log("HB2_V10_RETARDER gas="$Gas$" enabled="$TestBody.bRetarderEnabled$" start="$Speed0$" end="$Speed1$" impulse="$J$" mu="$PeakMu$" grounded="$Grounded$" airImpulse="$AirImpulse$" stepFail="$TestBody.StepFailureCount);
+  }
+  Log("HB2_V10_COMPARE gas="$Gas$" off="$OffSpeed$" on="$OnSpeed$" delta="$(OffSpeed-OnSpeed));
+ }
+ TestBody.MaxRoadSpeedMps=OldLimit;
+ TestBody.bRetarderEnabled=OldEnabled;
+ ResetRun(vect(0,0,0));
+}
 function FinishRun()
 {
     if (bFinished)
@@ -216,6 +280,8 @@ function FinishRun()
     else
         ResultStable = "FAIL";
 
+    Log("HB2_RALLY DYNAMICS idleSamples="$IdleSamples$" idleSat="$IdleSat$" idlePeakRoll="$IdlePeakRoll$" idlePeakLat="$IdlePeakLat$" driveSamples="$DriveSamples$" driveSlopeSamples="$DriveSlopes$" drivePeakUU="$DrivePeak$" minNZ="$DriveMinNZ);
+    Log("HB2_RALLY SAMPLE steps="$SampleSteps$" lost="$SampleLost$" chassis="$SampleChassis$" geom="$TestBody.WheelGeomGlitchCount);
     Log("HB2_SPIRE METRICS driveUU="$DriveDistanceUU
         $" maxSpeedUU="$DrivePeakSpeedUU$" leftYaw="$LeftYaw$" rightYaw="$RightYaw
         $" brakePreUU="$BrakeStartSpeed$" brakePostUU="$BrakeEndSpeed
@@ -239,6 +305,170 @@ function FinishRun()
         $" stepFail="$TestBody.StepFailureCount
         $" syncFail="$TestBody.ActorSyncFailureCount
         $" nonFinite="$TestBody.NonFiniteStateCount);
+    if(InStr(string(Level),"HB227-TerrainRally")>=0) { RunTerrainDropGate(); RunRetarderGate(); }
+    if(InStr(string(Level),"HB227_V2_PhysicsSandbox")>=0) { RunSplitSlip(); RunLoggedEdge("BSP",vect(12199.17,11459.44,615.66),rot(4171,61041,2210)); RunLoggedEdge("Mesh",vect(11774.90,11531.58,675.90),rot(63644,8749,62696)); RunLoggedEdge("ExactV5Slope",vect(5648.22,17461.67,-749.19),rot(2719,49202,6088)); RunLoggedEdge("ExactLong",vect(5648.22,17461.67,-749.19),rot(2719,49202,6088)); RunLoggedEdge("ExactSteerLeft",vect(5648.22,17461.67,-749.19),rot(2719,49202,6088)); RunLoggedEdge("ExactSteerRight",vect(5648.22,17461.67,-749.19),rot(2719,49202,6088)); RunLoggedEdge("ExactReverse",vect(5648.22,17461.67,-749.19),rot(2719,49202,6088)); RunLoggedEdge("ExactRecovery",vect(5648.22,17461.67,-749.19),rot(2719,49202,6088)); }
+}
+
+function RunLoggedEdge(string Label,vector At,rotator R)
+{
+    local int I,Hits,Fallbacks,Grounded,Limit;
+    local float Peak,Dist;
+    CarStart=At; CarRot=R; CarForward=vector(R);
+    if(!ResetRun(vect(0,0,0))) { Log("HB2_V6_EDGE "$Label$" result=NOT_RUN reset"); return; }
+    Limit=180; if(Label=="ExactReverse" || Label=="ExactRecovery" || Label=="ExactLong" || Label=="ExactSteerLeft" || Label=="ExactSteerRight") Limit=600; for(I=0;I<Limit;I++)
+    {
+        TestBody.LastGas=1; TestBody.bDriverActive=True; if(Label=="ExactSteerLeft") TestBody.LastSteer=-0.65; else if(Label=="ExactSteerRight") TestBody.LastSteer=0.65;
+        if(Label=="ExactReverse") TestBody.LastGas=-1; if(Label=="ExactRecovery") { if(I<180){TestBody.LastGas=-1; TestBody.LastSteer=0;} else if(I<360){TestBody.LastGas=1; TestBody.LastSteer=0.65;} else {TestBody.LastGas=1; TestBody.LastSteer=0;} } TestBody.PumpPhysics(1.0/60.0,1.0/60.0);
+        if(TestBody.WheelContactCount>=2) Grounded++;
+        if(TestBody.ContactCount>0)
+        {
+            Hits++;
+            if(TestBody.LastChassisContactMode=="com_fallback") Fallbacks++;
+        }
+        Peak=FMax(Peak,TestBody.LastDriveMaxWheelSlipMps);
+    }
+    Dist=(TestBody.Location-At) Dot CarForward;
+    Log("HB2_V6_EDGE "$Label$" displacement="$VSize(TestBody.Location-At)$" pos="$TestBody.Location$" rot="$TestBody.Rotation$" dist="$Dist$" speed="$VehicleSpeedUU()$" contacts="$Hits$" fallback="$Fallbacks$" grounded="$Grounded$" slip="$Peak);
+}
+function RunSplitSlip()
+{
+    local int I, GearAfter;
+    local float RPM, Slip, Rear, Front;
+    if(!FindStartingSite() || !ResetRun(vect(0,0,0))) {Log("HB2_V6_SPLIT result=NOT_RUN");return;}
+    DriveFor(2.0,0,0,0);
+    TestBody.ForwardGear=4;
+    TestBody.LastEngagedDirection=1;
+    TestBody.GearShiftCooldownSec=0.4;
+    TestBody.WheelOmegaRadps[0]=80;
+    TestBody.WheelOmegaRadps[1]=60;
+    TestBody.EngineRPM=2100;
+    for(I=0;I<120;I++)
+    {
+        TestBody.LastGas=1; TestBody.bDriverActive=True;
+        TestBody.PumpPhysics(1.0/60.0,1.0/60.0);
+        if(I==0) GearAfter=TestBody.ForwardGear;
+        RPM=FMax(RPM,TestBody.EngineRPM);
+        if(I>=30) Slip=FMax(Slip,TestBody.LastDriveMaxWheelSlipMps);
+        if(I<15)
+        {
+            Front+=Abs(TestBody.WheelDriveTorqueNm[0])+Abs(TestBody.WheelDriveTorqueNm[1]);
+            Rear+=Abs(TestBody.WheelDriveTorqueNm[2])+Abs(TestBody.WheelDriveTorqueNm[3]);
+        }
+    }
+    Log("HB2_V6_SPLIT gearFirst="$GearAfter$" maxRPM="$RPM$" slipAfterHalfSec="$Slip$" frontTorqueSum="$Front$" rearTorqueSum="$Rear$" speed="$VehicleSpeedUU()$" dist="$((TestBody.Location-CarStart) Dot CarForward));
+}
+function RunTerrainDropGate()
+{
+    local vector P,N;
+    local Actor T;
+    local float D,MinZ,PeakPen;
+    local int I,Hits;
+    if(!class'HB2WorldQuery'.static.GroundQuery(TestBody,vect(216,-64,400),vect(0,0,-1),800,True,P,N,D,T)
+        || T==None || !T.IsA('TerrainInfo'))
+    { Log("HB2_TERRAIN_DROP result=NOT_RUN fixture missing"); return; }
+    TestBody.ClearSimControlState();
+    TestBody.SetRotation(rot(0,0,32768));
+    TestBody.ResetTo(P+vect(0,0,160),vect(0,0,0));
+    MinZ=999999;
+    for(I=0;I<150;I++)
+    {
+        TestBody.PumpPhysics(1.0/60.0,1.0/60.0);
+        MinZ=FMin(MinZ,TestBody.Location.Z-P.Z);
+        if(TestBody.ContactCount>0 && TestBody.LastHitActor==T)
+        {
+            Hits++;
+            PeakPen=FMax(PeakPen,TestBody.LastMaxPenUU);
+        }
+    }
+    if(Hits>0 && MinZ>10.0 && TestBody.StepFailureCount==0 && TestBody.ActorSyncFailureCount==0)
+        Log("HB2_TERRAIN_DROP result=PASS contacts="$Hits$" clearance="$MinZ$" peakPen="$PeakPen);
+    else
+        Log("HB2_TERRAIN_DROP result=FAIL contacts="$Hits$" clearance="$MinZ$" peakPen="$PeakPen);
+}
+
+function RunMeshContactGate()
+{
+    local vector P,N,Dir,Origin;
+    local Actor Target;
+    local float D,StartSpeed,MinSpeed,PeakPen;
+    local int I,Hits;
+    Origin=vect(-721.044128,-2317.963379,187.597778);
+    Dir=Normal(vect(-0.231280,-0.972887,0));
+    if(!class'HB2WorldQuery'.static.GroundQuery(TestBody,Origin,Dir,400,True,P,N,D,Target)
+        || Target==None || !Target.IsA('StaticMeshActor'))
+    {
+        Log("HB2_MESH_GATE result=NOT_RUN missing verified staticmesh");
+        return;
+    }
+    Log("HB2_MESH_GATE fixture="$Target$" point="$P$" normal="$N$" distance="$D);
+    CarStart=Origin; CarRot=rotator(Dir); CarForward=Dir;
+    if(!ResetRun(Dir*500.0))
+    {
+        Log("HB2_MESH_GATE result=NOT_RUN reset failed");
+        return;
+    }
+    StartSpeed=500.0; MinSpeed=StartSpeed;
+    for(I=0;I<90;I++)
+    {
+        TestBody.PumpPhysics(1.0/60.0,1.0/60.0);
+        if(TestBody.ContactCount>0 && TestBody.LastHitActor==Target)
+        {
+            Hits++;
+            MinSpeed=FMin(MinSpeed,TestBody.Velocity Dot Dir);
+            PeakPen=FMax(PeakPen,TestBody.LastMaxPenUU);
+        }
+    }
+    if(Hits>0 && MinSpeed<StartSpeed*0.5 && TestBody.StepFailureCount==0 && TestBody.ActorSyncFailureCount==0)
+        Log("HB2_MESH_GATE result=PASS contacts="$Hits$" minSpeed="$MinSpeed$" peakPen="$PeakPen);
+    else
+        Log("HB2_MESH_GATE result=FAIL contacts="$Hits$" minSpeed="$MinSpeed$" peakPen="$PeakPen);
+}
+
+function RunV101Replay()
+{
+ local int I,J,Mode,Lost,CenterCross;
+ local vector P,V,H,N,Prev,Start;
+ local rotator R;
+ local Actor Hit;
+ local float Dist,Speed,MinZ,StartTime;
+ if(InStr(Caps(string(Level)),"SPIREVILLAGE")<0)
+ { Log("HB2_V101_REPLAY NOT_RUN wrong map"); return; }
+ for(Mode=0;Mode<2;Mode++)
+ {
+  TestBody.ClearSimControlState();
+  R=rot(63904,28537,65211);
+  P=vect(-15884.376953,8397.057617,-7634.243164);
+  V=vect(-692.689941,251.333405,-105.849991);
+  TestBody.SetRotation(R);
+  TestBody.ResetTo(P,V);
+  if(VSize(TestBody.Location-P)>5)
+  { Log("HB2_V101_REPLAY NOT_RUN reset mismatch"); return; }
+  TestBody.bRetarderEnabled=(Mode==1);
+  Speed=(V dot vector(R))/52.5;
+  for(J=0;J<4;J++)
+   TestBody.WheelOmegaRadps[J]=Speed/class'HB2WorldQuery'.static.UUToM(TestBody.WheelRadiusUU[J]);
+  MinZ=P.Z; Lost=0; CenterCross=0; StartTime=AppSeconds();
+  for(I=0;I<240;I++)
+  {
+   Prev=TestBody.Location;
+   TestBody.LastGas=1; TestBody.LastSteer=-1; TestBody.LastBrake=0;
+   TestBody.PumpPhysics(1.0/60.0,1.0/60.0);
+   P=TestBody.Location;
+   if(TestBody.WheelContactCount==0) Lost++;
+   MinZ=FMin(MinZ,P.Z);
+   if(class'HB2WorldQuery'.static.SweepExtent(TestBody,Prev,P,vect(0,0,0),False,H,N,Dist,Hit) && Hit==Level && Dist<0.99)
+   { CenterCross++; if(CenterCross<=4) Log("HB2_V101_CROSS step="$I$" from="$Prev$" to="$P$" hit="$H$" n="$N); }
+   if(I%15==0)
+   {
+    Start=P+vect(0,0,256);
+    if(class'HB2WorldQuery'.static.GroundQuery(TestBody,Start,vect(0,0,-1),768,False,H,N,Dist,Hit))
+     Log("HB2_V101_PATH mode="$Mode$" step="$I$" loc="$P$" floor="$H$" normal="$N$" wheels="$TestBody.WheelContactCount$" hull="$TestBody.ContactCount);
+    else Log("HB2_V101_PATH mode="$Mode$" step="$I$" loc="$P$" floor=NONE wheels="$TestBody.WheelContactCount);
+   }
+  }
+  Log("HB2_V101_REPLAY mode="$Mode$" lost="$Lost$" centerCross="$CenterCross$" minZ="$MinZ$" end="$TestBody.Location$" ms="$(1000*(AppSeconds()-StartTime))$" failures="$TestBody.StepFailureCount$","$TestBody.ActorSyncFailureCount);
+ }
+ TestBody.LastGas=0; TestBody.LastSteer=0;
 }
 
 function Timer()
@@ -261,6 +491,15 @@ function Timer()
         return;
     }
 
+    if(Phase==0 && HB2TestGame(Level.Game).bV101Replay)
+    { RunV101Replay(); bFinished=True; SetTimer(0,False); return; }
+    if (Phase==0 && InStr(string(Level),"testmap-physics")>=0)
+    {
+        RunMeshContactGate();
+        bFinished=True;
+        SetTimer(0,False);
+        return;
+    }
     if (Phase == 0)
     {
         if (!FindStartingSite() || !ResetRun(vect(0,0,0)))
@@ -547,3 +786,17 @@ defaultproperties
     bNoDelete=False
     RemoteRole=ROLE_None
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,32 @@
+class HB2WreckSmoke extends XSpriteEmitter transient;
+defaultproperties
+{
+ bNoDelete=False
+ bStatic=False
+ bStasis=False
+ bForceStasis=False
+ bStasisEmitter=False
+ bNoUpdateOnInvis=False
+ bRespawnParticles=True
+ bSpawnInitParticles=False
+ MaxParticles=32
+ ParticlesPerSec=10
+ LifetimeRange=(Min=2.2,Max=3.0)
+ ParticleTextures(0)=Texture'UnrealShare.SmokeBlack.bbs_a00'
+ ParticleStyle=STY_Modulated
+ SpriteAnimationType=SAN_PlayOnce
+ StartingScale=(Min=1.4,Max=2.2)
+ BoxLocation=(X=(Min=-22,Max=22),Y=(Min=-18,Max=18),Z=(Min=0,Max=15))
+ BoxVelocity=(X=(Min=-16,Max=16),Y=(Min=-12,Max=12),Z=(Min=55,Max=95))
+ ParticleAcceleration=(Z=(Min=10,Max=22))
+ FadeInTime=0.18
+ FadeOutTime=0.65
+ TimeScale(0)=(DrawScaling=0.65,Time=0)
+ TimeScale(1)=(DrawScaling=1.6,Time=0.65)
+ TimeScale(2)=(DrawScaling=2.1,Time=1)
+ bGradualSpawnCoords=True
+ bDistanceCulling=True
+ CullDistance=10000
+ bUnlit=True
+ RemoteRole=ROLE_None
+}

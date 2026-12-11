@@ -19,7 +19,7 @@ extern "C" {
 #define HBV3_API_VERSION 3
 #define HBV3_MAX_CONTACTS 16
 #define HBV3_MAX_SOLVER_ITERATIONS 32
-#define HBV3_SUSPENSION_POINTS 4
+#define HBV3_SUSPENSION_POINTS 6
 
 typedef struct HBV3_Config {
 	float mass_kg;
@@ -58,6 +58,26 @@ typedef struct HBV3_Contact {
 	unsigned int feature_id;                     /* stable ID; 0 if unavailable */
 } HBV3_Contact;
 
+/* Private per-body persistent manifold; no changes to exported state ABI.
+ * Reuse normal impulses only for newly supplied matching contacts. */
+typedef struct HBV3_ManifoldEntry {
+ float point[3],normal[3],surface[3],lambda;
+ unsigned int feature;
+} HBV3_ManifoldEntry;
+typedef struct HBV3_ManifoldCache {
+ HBV3_ManifoldEntry entries[HBV3_MAX_CONTACTS];
+ int count,matches,reused;
+ float dt;
+} HBV3_ManifoldCache;
+
+typedef struct HBV3_LegacyTraceRow {
+ float point[3],normal[3],angular_j[3],tangent_impulse[3];
+ float k,lambda,warm_lambda,vn_before,vn_after,target;
+ unsigned int feature;
+} HBV3_LegacyTraceRow;
+typedef struct HBV3_LegacyTrace {
+ int count;HBV3_LegacyTraceRow rows[HBV3_MAX_CONTACTS];
+} HBV3_LegacyTrace;
 typedef struct HBV3_Telemetry {
 	float speed_mps;
 	float contact_count;          /* validated input count */

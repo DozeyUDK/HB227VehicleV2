@@ -1,10 +1,14 @@
 //=============================================================================
-// HB2TestGame — P0 collision gates (no PhysX).
-// ?hb2p0=1 → auto gates. Without it → free manual drive (no auto impulses).
+// HB2TestGame ? P0 collision gates (no PhysX).
+// ?hb2p0=1 ? auto gates. Without it ? free manual drive (no auto impulses).
 //=============================================================================
 class HB2TestGame expands UnrealShare.UnrealGameInfo;
 
-var bool bP0;
+var bool bP0,bArmorSmoke,bManualMount,bKWI,bKWI3,bKWITime;
+var int V152RuntimeMode;
+var float V187GripScale,V187CornerBoost; var bool bV187Adaptive;
+var float V184CornerAccel; var bool bV184Adaptive,bV185Steer;
+var bool bV153RuntimeShadow,bV154RuntimeActive;var int V154RuntimeMask,V155ArchMode;var int V157AssistMask;var bool bV158Recorder,bV159Topology,bV160Unified,bV171Dynamics,bV172AuditCCD,bV176Tune,bV182Audio,bV183PRV;
 var bool bP06;
 var bool bP1;
 var bool bP15;
@@ -15,7 +19,7 @@ var bool bP23;
 var bool bP24;
 var bool bP25a;
 var bool bP26a;
-var bool bPSpire;
+var bool bPSpire,bV101Replay,bSixWheel;
 var bool bNoWheels;
 var bool bForceWheels;
 var bool bMapTrace;
@@ -115,6 +119,14 @@ var int P14TmpWheels;
 event InitGame(string Options, out string Error)
 {
 	Super.InitGame(Options, Error);
+ V152RuntimeMode=Clamp(int(ParseOption(Options,"hb2nativewheel")),0,2);
+ bV153RuntimeShadow=(ParseOption(Options,"hb2volumeshadow")=="1");
+ V184CornerAccel=2.7; if(ParseOption(Options,"hb2corner")!="") V184CornerAccel=FClamp(float(ParseOption(Options,"hb2corner")),2.7,3.6); bV184Adaptive=(ParseOption(Options,"hb2corneradaptive")=="1"); bV185Steer=(ParseOption(Options,"hb2steer185")=="1"); V187GripScale=1; if(ParseOption(Options,"hb2lat")!="")V187GripScale=FClamp(float(ParseOption(Options,"hb2lat")),1,2); V187CornerBoost=FClamp(float(ParseOption(Options,"hb2cornerboost")),0,0.8); bV187Adaptive=(ParseOption(Options,"hb2steer187")=="1"); Log("V185_STEER enabled="$bV185Steer); Log("V184_CORNER accel="$V184CornerAccel$" adaptive="$bV184Adaptive); bV171Dynamics=(ParseOption(Options,"hb2dynamics")=="1");bV172AuditCCD=(ParseOption(Options,"hb2compoundccd")=="1");bV176Tune=(ParseOption(Options,"hb2tune")=="1");bV182Audio=(ParseOption(Options,"hb2haulage")=="1");bV183PRV=(ParseOption(Options,"hb2prv")=="1");
+ bV160Unified=(ParseOption(Options,"hb2unified")=="1");bV159Topology=(ParseOption(Options,"hb2topology")=="1");bV158Recorder=(ParseOption(Options,"hb2recorder")=="1");V157AssistMask=Clamp(int(ParseOption(Options,"hb2righting")),0,3);
+ V155ArchMode=Clamp(int(ParseOption(Options,"hb2archstop")),0,11);bV154RuntimeActive=(ParseOption(Options,"hb2volumeactive")=="1");V154RuntimeMask=7;if(ParseOption(Options,"hb2volumemask")!="")V154RuntimeMask=int(ParseOption(Options,"hb2volumemask"));
+ bKWI=(ParseOption(Options,"hb2kwi")=="1"); bKWI3=bKWI && (ParseOption(Options,"hb2kwi3")=="1"); bKWITime=bKWI && (ParseOption(Options,"hb2kwitime")=="1");
+ bManualMount=(ParseOption(Options,"hb2mount")=="1") && Level.NetMode==NM_Standalone;
+ bArmorSmoke=(ParseOption(Options,"hb2armor")== "1");
 	bP0 = (ParseOption(Options, "hb2p0") == "1");
 	bP06 = (ParseOption(Options, "hb2p06") == "1");
 	bP1 = (ParseOption(Options, "hb2p1") == "1");
@@ -126,7 +138,9 @@ event InitGame(string Options, out string Error)
 	bP24 = (ParseOption(Options, "hb2p24") == "1");
 	bP25a = (ParseOption(Options, "hb2p25a") == "1");
 	bP26a = (ParseOption(Options, "hb2p26a") == "1");
-	bPSpire = (ParseOption(Options, "hb2spire") == "1");
+	bSixWheel=(ParseOption(Options,"hb2six")=="1");
+ bV101Replay=(ParseOption(Options,"hb2replay")== "1");
+ bPSpire = bV101Replay || (ParseOption(Options, "hb2spire") == "1");
 	bNoWheels = (ParseOption(Options, "hb2nowheels") == "1");
 	bForceWheels = (ParseOption(Options, "hb2wheels") == "1");
 	bMapTrace = (ParseOption(Options, "hb2maptrace") == "1");
@@ -155,7 +169,7 @@ function EnsurePlayerStart()
 	if (N > 0)
 		return;
 
-	// Stock PlayerStart is bStatic — cannot Spawn at runtime. Use HB2PlayerStart.
+	// Stock PlayerStart is bStatic ? cannot Spawn at runtime. Use HB2PlayerStart.
 	// Also covers maps where placed Engine.PlayerStart failed to enter the world
 	// (stuck in solid / outside subtractive playable volume).
 	Loc = vect(0,0,220);
@@ -205,7 +219,7 @@ function PostBeginPlay()
 	else if (bP1)
 		SetTimer(0.25, True);
 	else if (!bMapTrace)
-		Log("HB2: MANUAL session — no auto P0 impulses/resets");
+		Log("HB2: MANUAL session ? no auto P0 impulses/resets");
 }
 
 // Accept any PlayerStart in the physics sandbox (ignore disabled single-player flags).
@@ -417,7 +431,7 @@ function bool PlaceForSlope(int YawUnits, out vector SurfaceNormal)
 	if (bP15 || bP2 || bP22 || bP23 || bP24 || bP25a)
 	{
 		// World-Z placement puts the 118 UU nose into the BSP face
-		// (α≈29° → 73.5 sin α ≈ 35 UU drop vs 17 UU clearance).
+		// (??29? ? 73.5 sin ? ? 35 UU drop vs 17 UU clearance).
 		Center = HitLoc + HitNorm * TestBody.ChassisSpawnHeightUU();
 		R = SlopeAlignedRotation(YawUnits, HitNorm);
 	}
@@ -677,10 +691,10 @@ function StartP14CoastSuite()
 			SlopeDur = 2.50;
 			if (bP15)
 			{
-				// Cube 600 UU/s × 2.5 s covers ~847 UU on this BSP face.
+				// Cube 600 UU/s ? 2.5 s covers ~847 UU on this BSP face.
 				// The P1.5 chassis is 236 UU long; the same launch leaves
-				// the face airborne (wheels=0, KE→0). Keep the load-coast
-				// check on the face: 350 UU/s × 1.20 s.
+				// the face airborne (wheels=0, KE?0). Keep the load-coast
+				// check on the face: 350 UU/s ? 1.20 s.
 				SlopeLaunchUU = 350;
 				SlopeDur = 1.20;
 			}
@@ -795,7 +809,7 @@ function StartP1ContactLoss()
 	if (bP15)
 	{
 		// Cube 100 UU/s: P15 at 100 tumbled (recoveredActive=0, scrape
-		// atan(17/44.5)≈21° vs cube ≈37°). P15 at 45.7 never unloaded.
+		// atan(17/44.5)?21? vs cube ?37?). P15 at 45.7 never unloaded.
 		// 75 UU/s is the in-between kick that unloads a wheel.
 		DeltaUU = 75.0;
 		TestBody.SetRotation(ZeroRot);
@@ -2617,7 +2631,7 @@ function StartP25aSuite()
 		$" active="$TestBody.LastTireActiveCount$" result="$ResultP25aBaseline05);
 
 	// Same speed bars as 0.5s baseline, longer gas so a=4.5 can reach vx>3
-	// without loosening the threshold (ideal t>=3/4.5≈0.67s; 1.0s covers taper).
+	// without loosening the threshold (ideal t>=3/4.5?0.67s; 1.0s covers taper).
 	P2SettleFlat();
 	TestBody.LastGas = 1.0;
 	TestBody.LastSteer = 0;
@@ -2671,7 +2685,7 @@ function StartP25aSuite()
 	TestBody.DriverAccelMinFrac = 0.35;
 	if (SavedA > 0)
 	{
-		// silence unused if compile complains — values restored to chosen.
+		// silence unused if compile complains ? values restored to chosen.
 		SavedA = SavedA;
 		SavedFade = SavedFade;
 		SavedFrac = SavedFrac;
@@ -3627,7 +3641,7 @@ function bool FindWallNear(vector Center, out vector DirOut, out vector HitLocOu
 		Dir.X = Cos(Ang);
 		Dir.Y = Sin(Ang);
 		Dir.Z = 0;
-		// Start above floor so Extent does not immediately hit ground (nZ≈1).
+		// Start above floor so Extent does not immediately hit ground (nZ?1).
 		Start = Center;
 		Start.Z = Center.Z + TestBody.HalfExtentUU + 48;
 		End = Start + Dir * 3500;
@@ -3718,7 +3732,7 @@ function TickP0()
 		return;
 	}
 
-	// ---- A: BSP floor — require no penetration below floor ----
+	// ---- A: BSP floor ? require no penetration below floor ----
 	if (Phase == 1)
 	{
 		Start = Loc + vect(0,0,50);
@@ -3769,7 +3783,7 @@ function TickP0()
 		return;
 	}
 
-	// ---- B: BSP wall — horizontal normal + no tunnel ----
+	// ---- B: BSP wall ? horizontal normal + no tunnel ----
 	if (Phase == 2)
 	{
 		Displ = VSize(Loc - Origin);

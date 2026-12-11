@@ -340,3 +340,5 @@ function RunTerrain()
 		TestBody.Destroy();
 	Log("HB2_TERRAIN_GATE done=True");
 }
+
+

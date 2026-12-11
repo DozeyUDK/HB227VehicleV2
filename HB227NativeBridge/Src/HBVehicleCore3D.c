@@ -1,4 +1,5 @@
 #include "HBVehicleCore3D.h"
+#include "HBVehicleHandling.h"
 
 #include <float.h>
 #include <math.h>
@@ -322,6 +323,50 @@ static int hb3_build_manifold(const HBV3_State *s, const HBV3_Config *cfg,
 	return unique;
 }
 
+static void hb3_warm_normal(const HBV3_Config* cfg,HBV3_State* s,
+ HB3_SolverContact* contacts,int count,HBV3_ManifoldCache* cache,float dt){
+ int used[HBV3_MAX_CONTACTS]={0};int i,j;
+ cache->matches=0;cache->reused=0;
+ if(cache->count<0||cache->count>HBV3_MAX_CONTACTS||cache->dt<=0||hb3_abs(dt-cache->dt)>0.001f)return;
+ for(i=0;i<count;i++){
+  HB3_SolverContact* c=&contacts[i];
+  int match=-1;float best=0.0016f;
+  if(!c->feature_id||c->restitution>0.01f||hb3_length(c->surface_velocity)>0.01f)continue;
+  for(j=0;j<cache->count;j++){
+   HBV3_ManifoldEntry* e=&cache->entries[j];
+   HB3_Vec3 dp=hb3_sub(c->point,hb3_v(e->point[0],e->point[1],e->point[2]));
+   float d=hb3_dot(dp,dp);
+   if(used[j]||e->feature!=c->feature_id||d>best||
+      hb3_dot(c->normal,hb3_v(e->normal[0],e->normal[1],e->normal[2]))<0.995f||
+      hb3_length(hb3_sub(c->surface_velocity,hb3_v(e->surface[0],e->surface[1],e->surface[2])))>0.01f)continue;
+   match=j;best=d;
+  }
+  if(match>=0){
+   HBV3_ManifoldEntry* e=&cache->entries[match];
+   float vn=hb3_dot(hb3_contact_velocity(s,c),c->normal);
+   float k=hb3_effective_mass_k(cfg,s,c->point,c->normal);
+   used[match]=1;cache->matches++;
+   if(vn<-0.001f&&k>1e-8f&&hb3_finite(k)&&hb3_finite(e->lambda)&&e->lambda>0){
+    float lambda=hb3_min(0.6f*e->lambda,-vn/k);
+    if(lambda>1e-5f){
+     c->lambda_normal=lambda;hb3_apply_impulse(cfg,s,hb3_mul(c->normal,lambda),c->point);
+     cache->reused++;
+    }
+   }
+  }
+ }
+}
+static void hb3_save_manifold(HBV3_ManifoldCache* cache,const HB3_SolverContact* c,int n,float dt){
+ int i;cache->count=n;cache->dt=dt;
+ for(i=0;i<n;i++){
+  HBV3_ManifoldEntry* e=&cache->entries[i];
+  e->point[0]=c[i].point.x;e->point[1]=c[i].point.y;e->point[2]=c[i].point.z;
+  e->normal[0]=c[i].normal.x;e->normal[1]=c[i].normal.y;e->normal[2]=c[i].normal.z;
+  e->surface[0]=c[i].surface_velocity.x;e->surface[1]=c[i].surface_velocity.y;e->surface[2]=c[i].surface_velocity.z;
+  e->feature=c[i].feature_id;e->lambda=c[i].lambda_normal;
+ }
+}
+
 static void hb3_solve_manifold(const HBV3_Config *cfg, HBV3_State *s,
 	HB3_SolverContact *contacts, int count) {
 	int iteration, i;
@@ -392,19 +437,53 @@ static void hb3_correct_penetration(const HBV3_Config *cfg, HBV3_State *s,
 	hb3_put_pos(s, hb3_add(hb3_state_pos(s), correction));
 }
 
-static void hb3_integrate_orientation(HBV3_State *s, float dt) {
-	HB3_Vec3 omega = hb3_state_omega(s);
-	float speed = hb3_length(omega);
-	HB3_Quat q = hb3_state_quat(s);
-	if (speed > 1.0e-8f) {
-		float half_angle = 0.5f * speed * dt;
-		float scale = sinf(half_angle) / speed;
-		HB3_Quat delta = hb3_quat(cosf(half_angle),
-			omega.x * scale, omega.y * scale, omega.z * scale);
-		q = hb3_quat_mul(delta, q);
-		hb3_normalize_quat(&q);
-		hb3_put_quat(s, q);
-	}
+/* Double precision internally; the public state remains float.
+ * World angular momentum follows Ldot = torque - damping*L.
+ * Midpoint orientation is solved on SO(3), with bounded angular substeps. */
+static double hb3d_norm(const double*v,int n){double r=0;int i;for(i=0;i<n;i++)r+=v[i]*v[i];return sqrt(r);}
+static void hb3d_cross(const double*a,const double*b,double*c){c[0]=a[1]*b[2]-a[2]*b[1];c[1]=a[2]*b[0]-a[0]*b[2];c[2]=a[0]*b[1]-a[1]*b[0];}
+static void hb3d_rot(const double*q,const double*v,double*r,int inv){
+ double u[3],t[3],z[3];int i;for(i=0;i<3;i++)u[i]=inv?-q[i+1]:q[i+1];
+ hb3d_cross(u,v,t);hb3d_cross(u,t,z);for(i=0;i<3;i++)r[i]=v[i]+2*(q[0]*t[i]+z[i]);
+}
+static void hb3d_inertia(const double*q,const double*I,const double*v,double*r,int inv){
+ double b[3];int i;hb3d_rot(q,v,b,1);for(i=0;i<3;i++)b[i]=inv?b[i]/I[i]:b[i]*I[i];hb3d_rot(q,b,r,0);
+}
+static void hb3d_advance(const double*q,const double*w,double h,double*r){
+ double speed=hb3d_norm(w,3),a=.5*h*speed,k=speed>1e-12?sin(a)/speed:.5*h;
+ double d[3]={w[0]*k,w[1]*k,w[2]*k},c[3],cs=cos(a),len;int i;
+ hb3d_cross(d,q+1,c);r[0]=cs*q[0]-d[0]*q[1]-d[1]*q[2]-d[2]*q[3];
+ for(i=0;i<3;i++)r[i+1]=cs*q[i+1]+q[0]*d[i]+c[i];
+ len=hb3d_norm(r,4);for(i=0;i<4;i++)r[i]/=len;
+}
+static int hb3_integrate_momentum(const HBV3_Config *cfg,HBV3_State *s,HB3_Vec3 torque,float dt){
+ double q[4]={s->quat_w,s->quat_x,s->quat_y,s->quat_z},I[3]={cfg->inertia_x_kgm2,cfg->inertia_y_kgm2,cfg->inertia_z_kgm2};
+ double w[3]={s->ang_x_radps,s->ang_y_radps,s->ang_z_radps},L[3],T[3]={torque.x,torque.y,torque.z},mid[4],next[4];
+ double minI=fmin(I[0],fmin(I[1],I[2])),maxI=fmax(I[0],fmax(I[1],I[2]));
+ double len=hb3d_norm(q,4),bound,h,decay,weight;int n,i,j,k;
+ if(!(len>1e-8))return 0;for(i=0;i<4;i++)q[i]/=len;
+ hb3d_inertia(q,I,w,L,0);bound=(hb3d_norm(L,3)+hb3d_norm(T,3)*dt)/minI*dt*maxI/minI;
+ if(!(bound>=0&&bound<=64))return 0;
+ n=(int)ceil(bound/.35);if(n<1)n=1;
+ h=dt/n;decay=exp(-cfg->angular_damping*h*.5);
+ weight=cfg->angular_damping>1e-10?-expm1(-cfg->angular_damping*h*.5)/cfg->angular_damping:h*.5;
+ for(i=0;i<n;i++){
+  double Lmid[3],trial[3],err[3];
+  for(k=0;k<3;k++)Lmid[k]=L[k]*decay+T[k]*weight;
+  hb3d_inertia(q,I,Lmid,w,1);
+  for(j=0;j<32;j++){
+   hb3d_advance(q,w,h*.5,mid);hb3d_inertia(mid,I,Lmid,trial,1);
+   for(k=0;k<3;k++){err[k]=trial[k]-w[k];w[k]=trial[k];}
+   if(hb3d_norm(err,3)<=1e-12*fmax(1,hb3d_norm(w,3)))break;
+  }
+  if(j==32)return 0;
+  hb3d_advance(q,w,h,next);memcpy(q,next,sizeof(q));
+  for(k=0;k<3;k++)L[k]=Lmid[k]*decay+T[k]*weight;
+ }
+ hb3d_inertia(q,I,L,w,1);
+ s->quat_w=(float)q[0];s->quat_x=(float)q[1];s->quat_y=(float)q[2];s->quat_z=(float)q[3];
+ s->ang_x_radps=(float)w[0];s->ang_y_radps=(float)w[1];s->ang_z_radps=(float)w[2];
+ return hb3_valid_state(s);
 }
 
 unsigned int HBV3_GetAPIVersion(void) { return HBV3_API_VERSION; }
@@ -500,7 +579,7 @@ int HBV3_GetOrientationEuler(const HBV3_State *s,
 	return 1;
 }
 
-int HBV3_EvaluateSuspension(const HBV3_State *s,
+static int hb3_evaluate_suspension_mode(float static_load,const HBV3_State *s,
 	const HBV3_SuspensionConfig configs[HBV3_SUSPENSION_POINTS],
 	const HBV3_SuspensionHit hits[HBV3_SUSPENSION_POINTS],
 	HBV3_SuspensionOutput outputs[HBV3_SUSPENSION_POINTS],
@@ -527,7 +606,8 @@ int HBV3_EvaluateSuspension(const HBV3_State *s,
 		HB3_Vec3 r, attachment, axis, up, normal, wheel_lever, relative;
 		HB3_Vec3 force, torque;
 		float regular_travel, damping, raw_force, alignment;
-		if (!hb3_valid_suspension_config(c) ||
+		if (i >= 4 && !h->has_contact && !hb3_valid_suspension_config(c)) continue;
+        if (!hb3_valid_suspension_config(c) ||
 			(h->has_contact != 0 && h->has_contact != 1)) return 0;
 		r = hb3_quat_rotate(q,
 			hb3_v(c->attachment_x_m, c->attachment_y_m, c->attachment_z_m));
@@ -584,7 +664,8 @@ int HBV3_EvaluateSuspension(const HBV3_State *s,
 			? c->damper_compression_ns_per_m : c->damper_rebound_ns_per_m;
 		o->damper_force_n = damping * o->compression_rate_mps;
 		o->bump_force_n = c->bump_stop_n_per_m * o->bump_compression_m;
-		raw_force = o->spring_force_n + o->damper_force_n + o->bump_force_n;
+		if(static_load>0) h14_jounce(o->bump_compression_m,c->bump_stop_n_per_m,static_load,&o->bump_force_n,&o->damper_force_n);
+        raw_force = o->spring_force_n + o->damper_force_n + o->bump_force_n;
 		if (!hb3_finite(raw_force)) return 0;
 		o->force_scalar_n = hb3_max(0.f, raw_force);
 		force = hb3_mul(up, o->force_scalar_n);
@@ -615,6 +696,12 @@ int HBV3_EvaluateSuspension(const HBV3_State *s,
 	return 1;
 }
 
+int HBV3_EvaluateSuspension(const HBV3_State *s,
+ const HBV3_SuspensionConfig c[HBV3_SUSPENSION_POINTS],
+ const HBV3_SuspensionHit h[HBV3_SUSPENSION_POINTS],
+ HBV3_SuspensionOutput o[HBV3_SUSPENSION_POINTS],HBV3_SuspensionTotals *totals){
+ return hb3_evaluate_suspension_mode(0,s,c,h,o,totals);
+}
 int HBV3_ApplyImpulseAtPoint(const HBV3_Config *cfg, HBV3_State *s,
 	float jx, float jy, float jz, float px, float py, float pz) {
 	HBV3_State next;
@@ -630,16 +717,16 @@ int HBV3_ApplyImpulseAtPoint(const HBV3_Config *cfg, HBV3_State *s,
 	return 1;
 }
 
-static int hb3_step_external(const HBV3_Config *cfg, HBV3_State *s,
+static int hb3_step_external_cached_trace(HBV3_ManifoldCache* cache,const HBV3_Config *cfg, HBV3_State *s,
 	const HBV3_Contact *contacts, int contact_count,
 	float delta_seconds, HBV3_Telemetry *out,
-	HB3_Vec3 external_force, HB3_Vec3 external_torque) {
+	HB3_Vec3 external_force, HB3_Vec3 external_torque, HBV3_LegacyTrace* trace) {
 	HBV3_State next;
 	HBV3_Telemetry telemetry;
 	HB3_SolverContact manifold[HBV3_MAX_CONTACTS];
-	HB3_Vec3 vel, omega, angular_momentum, gyro, angular_accel;
+	HB3_Vec3 vel;
 	HB3_Quat q;
-	float dt, linear_factor, angular_factor, max_pen = 0.f;
+	float dt, linear_factor, max_pen = 0.f;
 	int i, unique, overload = 0;
 	if (!cfg || !s || !out || !hb3_finite(delta_seconds) || delta_seconds <= 0.f ||
 		!hb3_finite_vec(external_force) || !hb3_finite_vec(external_torque))
@@ -663,21 +750,31 @@ static int hb3_step_external(const HBV3_Config *cfg, HBV3_State *s,
 		hb3_mul(external_force, 1.f / cfg->mass_kg)), dt));
 	hb3_put_vel(&next, vel);
 
-	omega = hb3_state_omega(&next);
-	angular_momentum = hb3_inertia_mul(cfg, &next, omega);
-	gyro = hb3_cross(omega, angular_momentum);
-	angular_accel = hb3_inv_inertia_mul(cfg, &next,
-		hb3_sub(external_torque, gyro));
-	omega = hb3_add(omega, hb3_mul(angular_accel, dt));
-	angular_factor = expf(-cfg->angular_damping * dt);
-	omega = hb3_mul(omega, angular_factor);
-	hb3_put_omega(&next, omega);
-
+	if(!hb3_integrate_momentum(cfg,&next,external_torque,dt))return 0;
 	hb3_put_pos(&next, hb3_add(hb3_state_pos(&next), hb3_mul(vel, dt)));
-	hb3_integrate_orientation(&next, dt);
 
 	unique = hb3_build_manifold(&next, cfg, contacts, contact_count, manifold);
-	hb3_solve_manifold(cfg, &next, manifold, unique);
+	if(trace){
+  trace->count=0;
+  for(i=0;i<unique;i++){
+   HBV3_LegacyTraceRow* T=&trace->rows[i];HB3_SolverContact* C=&manifold[i];
+   HB3_Vec3 A=hb3_cross(hb3_sub(C->point,hb3_state_pos(&next)),C->normal);
+   memset(T,0,sizeof(*T));T->feature=C->feature_id;
+   T->point[0]=C->point.x;T->point[1]=C->point.y;T->point[2]=C->point.z;
+   T->normal[0]=C->normal.x;T->normal[1]=C->normal.y;T->normal[2]=C->normal.z;
+   T->angular_j[0]=A.x;T->angular_j[1]=A.y;T->angular_j[2]=A.z;
+   T->k=hb3_effective_mass_k(cfg,&next,C->point,C->normal);
+   T->vn_before=hb3_dot(hb3_contact_velocity(&next,C),C->normal);T->target=C->target_normal_velocity;
+  }
+ }
+ if(cache)hb3_warm_normal(cfg,&next,manifold,unique,cache,dt);
+ if(trace)for(i=0;i<unique;i++)trace->rows[i].warm_lambda=manifold[i].lambda_normal;
+    hb3_solve_manifold(cfg, &next, manifold, unique);
+ if(trace)for(i=0;i<unique;i++){
+  HBV3_LegacyTraceRow* T=&trace->rows[i];HB3_SolverContact* C=&manifold[i];
+  T->lambda=C->lambda_normal;T->vn_after=hb3_dot(hb3_contact_velocity(&next,C),C->normal);
+  T->tangent_impulse[0]=C->lambda_tangent.x;T->tangent_impulse[1]=C->lambda_tangent.y;T->tangent_impulse[2]=C->lambda_tangent.z;
+ }
 	hb3_correct_penetration(cfg, &next, manifold, unique);
 
 	for (i = 0; i < contact_count; ++i)
@@ -695,9 +792,18 @@ static int hb3_step_external(const HBV3_Config *cfg, HBV3_State *s,
 		!hb3_finite(telemetry.angular_speed_radps)) return 0;
 	*s = next;
 	*out = telemetry;
+    if(cache)hb3_save_manifold(cache,manifold,unique,dt);if(trace)trace->count=unique;
 	return 1;
 }
 
+static int hb3_step_external_cached(HBV3_ManifoldCache* cache,const HBV3_Config* cfg,HBV3_State* s,const HBV3_Contact* contacts,int count,float dt,HBV3_Telemetry* out,HB3_Vec3 force,HB3_Vec3 torque){
+ return hb3_step_external_cached_trace(cache,cfg,s,contacts,count,dt,out,force,torque,NULL);
+}
+static int hb3_step_external(const HBV3_Config* cfg,HBV3_State* s,
+ const HBV3_Contact* contacts,int count,float dt,HBV3_Telemetry* out,
+ HB3_Vec3 force,HB3_Vec3 torque){
+ return hb3_step_external_cached(NULL,cfg,s,contacts,count,dt,out,force,torque);
+}
 int HBV3_Step(const HBV3_Config *cfg, HBV3_State *s,
 	const HBV3_Contact *contacts, int contact_count,
 	float delta_seconds, HBV3_Telemetry *out) {
