@@ -1,7 +1,7 @@
 //=============================================================================
-// HB2Input — PlayerInteraction WASD (pattern: HB227NativeInput).
-// Stock User.ini: W/S = Axis aBaseY ±300, A/D = Axis aStrafe ±300.
-// PlayerWalking.PlayerTick overrides pawn tick — requires bPlayerTick=True.
+// HB2Input ??? PlayerInteraction WASD (pattern: HB227NativeInput).
+// Stock User.ini: W/S = Axis aBaseY ??300, A/D = Axis aStrafe ??300.
+// PlayerWalking.PlayerTick overrides pawn tick ??? requires bPlayerTick=True.
 //=============================================================================
 class HB2Input extends PlayerInteraction;
 
@@ -38,7 +38,7 @@ event bool PlayerTick(float DeltaTime)
 	if (!DriverPawn.bEntered)
 		return False;
 
-	// Auto P0 owns the body — do not fight resets/impulses.
+	// Auto P0 owns the body ??? do not fight resets/impulses.
 	bAuto = (HB2TestGame(PlayerOwner.Level.Game) != None
 		&& (HB2TestGame(PlayerOwner.Level.Game).bP0
 			|| HB2TestGame(PlayerOwner.Level.Game).bP1
@@ -48,7 +48,7 @@ event bool PlayerTick(float DeltaTime)
 			|| HB2TestGame(PlayerOwner.Level.Game).bP23));
 	if (bAuto)
 	{
-		PlayerOwner.SetLocation(Body.Location + vect(0,0,80));
+		PlayerOwner.SetLocation(Body.DriverSeatLocation());
 		return False;
 	}
 
@@ -101,17 +101,16 @@ event bool PlayerTick(float DeltaTime)
 	PlayerOwner.bDuck = 0;
 
 	SpdBefore = VSize(Body.Velocity);
-	Body.ApplyDriverInput(Gas, Steer, Brake, DeltaTime);
+	DriverPawn.SubmitVehicleInput(Gas, Steer, Brake, DeltaTime);
 	SpdAfter = VSize(Body.Velocity);
 
 	bChanged = (Abs(Gas - LastGas) > 0.05) || (Abs(Steer - LastSteer) > 0.05)
-		|| (Abs(Brake - LastBrake) > 0.05)
-		|| (Abs(RawABaseY) > 20) || (Abs(RawAStrafe) > 20);
+		|| (Abs(Brake - LastBrake) > 0.05);
 
-	if (bChanged || PlayerOwner.Level.TimeSeconds >= NextInputLogTime)
+	if (PlayerOwner.Level.TimeSeconds >= NextInputLogTime || (bChanged && PlayerOwner.Level.TimeSeconds >= NextInputLogTime - 0.15))
 	{
 		if (Abs(Gas) > 0.05 || Abs(Steer) > 0.05 || Brake > 0.05)
-			NextInputLogTime = PlayerOwner.Level.TimeSeconds + 0.25;
+			NextInputLogTime = PlayerOwner.Level.TimeSeconds + 1.0;
 		else
 			NextInputLogTime = PlayerOwner.Level.TimeSeconds + 1.0;
 		InputLogSeq++;
@@ -123,13 +122,13 @@ event bool PlayerTick(float DeltaTime)
 			" bWasF/B/L/R="$PlayerOwner.bWasForward$PlayerOwner.bWasBack$
 			PlayerOwner.bWasLeft$PlayerOwner.bWasRight$
 			" entered="$DriverPawn.bEntered$" fromAxis="$bFromAxis$
-			" → gas="$Gas$" steer="$Steer$" brake="$Brake$
+			" ??? gas="$Gas$" steer="$Steer$" brake="$Brake$
 			" spd0="$SpdBefore$" spd1="$SpdAfter$
 			" pendingImp="$Body.PendingImpulseUU$
-			" yaw="$Body.Core.OutYaw_rad$" mode="$Body.SteerMode);
+			" yaw="$Body.Rotation.Yaw$" mode="$Body.SteerMode);
 	}
 
-	PlayerOwner.SetLocation(Body.Location + vect(0,0,80));
+	PlayerOwner.SetLocation(Body.DriverSeatLocation());
 	return False;
 }
 
@@ -201,7 +200,7 @@ event bool KeyEvent(Actor.EInputKey Key, Actor.EInputAction Action, float Delta)
 {
 	if (Body == None || PlayerOwner == None)
 		return False;
-	if (Key == IK_F3 && Action == IST_Press)
+ if (Key == IK_F3 && Action == IST_Press)
 	{
 		bShowHud = !bShowHud;
 		PlayerOwner.ClientMessage("HB2 HUD="$bShowHud, 'Event');
@@ -226,3 +225,4 @@ defaultproperties
 	bPostRender=True
 	bShowHud=True
 }
+

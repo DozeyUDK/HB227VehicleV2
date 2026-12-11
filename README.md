@@ -2,6 +2,20 @@
 
 HB227VehicleV2 is an alpha ground-vehicle mod for **Unreal / Unreal Gold with OldUnreal 227k** on Windows. UnrealScript handles input, camera and world traces. `HB227NativeBridge` connects UnrealScript to the Core3D physics solver.
 
+
+## V18 physics preview (source only)
+
+This branch is a standalone public physics snapshot based on the V18.7 experimental steering code. It includes the native unified solver, wheel/contact constraints, CCD, kinematic platform handling and the UnrealScript integration. Vehicle-specific hull geometry and private content are deliberately excluded; the compound solver uses its generic bounds-based fallback. The existing public Bulldog is the only bundled vehicle model.
+
+Build both packages from source using the instructions below. Existing prebuilt alpha archives belong to the older main branch, not this preview. No new binary release is provided. Native x86 and x64 verification builds and a clean x86 UCC build passed; a stock SpireVillage dedicated-server startup passed. Full driving and regression tests remain outstanding.
+
+Experimental V18 mode can be enabled on a stock map using:
+```powershell
+.\Unreal.exe 'SpireVillage?game=HB227VehicleV2.HB2TestGame?Class=HB227VehicleV2.HB2Driver?hb2nativewheel=2?hb2dynamics=1?hb2compoundccd=1?hb2kwi=1?hb2corner=3.2?hb2corneradaptive=1?hb2steer185=1?hb2steer187=1?hb2lat=2' -windowed
+```
+
+The optional custom audio layers and weapon/turret integration are not part of this physics preview. The newer split Bulldog model is not yet bundled because its source package needs independent asset extraction.
+
 ## Install a prebuilt archive
 
 Choose the x86 ZIP for System/ or the x64 ZIP for System64/. Extract it into the root of an existing, matching Unreal 227k installation. The archive contains the native bridge DLL and the two script packages inside the correct System folder. The Bulldog meshes and skins are embedded in HB227VehicleV2.u. Use the launch command in [First drive on SpireVillage](#first-drive-on-spirevillage).
